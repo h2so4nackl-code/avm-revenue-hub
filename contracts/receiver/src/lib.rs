@@ -27,7 +27,6 @@ fn initialize(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         || body[65..72] != [0; 7]
         || body[64] >= MAX_MEMBERS as u8
         || !input.state.is_empty()
-        || input.message.value_main() != 0
         || !input.message.extra().is_empty()
     {
         return Err(E_RECEIVER_ARGS);
@@ -67,7 +66,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             return Err(E_RECEIVER_AUTH);
         };
         no_body(body)?;
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_RECEIVER_ARGS);
         }
         return Ok(MessageOutput::success(StateUpdate::FullReplace(b.to_vec())));
@@ -76,7 +75,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         if input.caller != Caller::External(owner) {
             return Err(E_RECEIVER_AUTH);
         }
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_RECEIVER_ARGS);
         }
         let mut next = b.to_vec();
@@ -118,8 +117,8 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
     let (index, nonce, amount) = read_payment(body)?;
     if index != usize::from(b[160])
         || nonce <= u64_at(b, 168)?
-        || amount != message.value_main
-        || !message.extra.is_empty()
+        || amount != principal(message.extra)
+        || message.extra.iter().any(|c| c.currency_id != PRINCIPAL_ECC)
     {
         return Err(E_RECEIVER_ARGS);
     }
@@ -142,8 +141,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
     out.outbound_intents.push(OutboundIntent {
         input_index: 0,
         destination: address_at(b, 32)?,
-        value_main: 0,
-        fuel_fee_shells: u128_at(b, 200)?,
+                fuel_fee_shells: u128_at(b, 200)?,
         extra: vec![],
         method_id: ids::AUDIT_RECORD,
         body: body.to_vec(),
@@ -161,4 +159,12 @@ pub fn vault_address(b: &[u8]) -> HubResult<AccountAddress> {
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_message_contract!(PayoutReceiver, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(NetworkPayoutReceiver, arena_bytes = 262_144);
+
+/// Explicit principal (NACKL ECC1); SHELL ECC2 is reserved for fuel.
+pub const PRINCIPAL_ECC: u32 = 1;
+pub fn principal(extra: avm_contract_sdk::CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_ECC).map_or(0, |c| c.amount)
+}
+
+pub type NetworkPayoutReceiver = avm_wallet_gateway::Gateway<PayoutReceiver,false>;

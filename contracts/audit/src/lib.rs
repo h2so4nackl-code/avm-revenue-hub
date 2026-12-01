@@ -59,7 +59,6 @@ fn initialize(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         || init[0] == 0
         || init[0] > 16
         || !input.state.is_empty()
-        || input.message.value_main() != 0
         || !input.message.extra().is_empty()
     {
         return Err(E_AUDIT_ARGS);
@@ -184,7 +183,6 @@ fn accepted(
         || m.is_deploy()
         || m.has_callback_request()
         || m.event_reads.is_some()
-        || m.value_main != 0
         || !m.extra.is_empty()
     {
         return Err(E_AUDIT_ARGS);
@@ -214,7 +212,7 @@ fn isolated(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             return Err(E_AUDIT_AUTH);
         };
         no_body(input.message.body())?;
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_AUDIT_ARGS);
         }
         return Ok(MessageOutput::success(replacement(
@@ -230,7 +228,6 @@ fn isolated(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         let body = input.message.body();
         if body.len() != 65
             || usize::from(body[0]) >= count
-            || input.message.value_main() != 0
             || !input.message.extra().is_empty()
         {
             return Err(E_AUDIT_ARGS);
@@ -350,4 +347,14 @@ impl BatchContract for AuditLedger {
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_batch_contract!(AuditLedger, arena_bytes = 524_288);
+// Shellnet SDK 0.6.7 admits message-isolated contracts only. Retain the native
+// BatchContract implementation for its regression tests, without a batch export.
+avm_contract_sdk::export_message_contract!(NetworkAuditLedger, arena_bytes = 524_288);
+
+/// Explicit principal (NACKL ECC1); SHELL ECC2 is reserved for fuel.
+pub const PRINCIPAL_ECC: u32 = 1;
+pub fn principal(extra: avm_contract_sdk::CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_ECC).map_or(0, |c| c.amount)
+}
+
+pub type NetworkAuditLedger = avm_wallet_gateway::Gateway<AuditLedger,false>;
