@@ -1,9 +1,14 @@
+#[cfg(feature = "event-rings")]
+use alloc::{string::String, vec::Vec};
+
 use crate::{
     AccountAddress, AvmAmount, CurrencyAmount, ExecutionContext, SelectedCodeId, StateOutputMode,
 };
+#[cfg(feature = "event-rings")]
+use crate::{EventField, EventValue};
 
-const INTERNAL_HEADER_LEN: usize = 192;
-const EXTERNAL_HEADER_LEN: usize = 208;
+const INTERNAL_HEADER_LEN: usize = 176;
+const EXTERNAL_HEADER_LEN: usize = 192;
 const EXTRA_CURRENCY_LEN: usize = 20;
 const INTERNAL_EVENT_READ_LEN: usize = 72;
 
@@ -175,11 +180,36 @@ impl Iterator for InternalEventReadRequestIter<'_> {
 
 impl ExactSizeIterator for InternalEventReadRequestIter<'_> {}
 
+/// One event of an internal-event ring as the executor places it in the input
+/// for a read that the input message declares.
+#[cfg(feature = "event-rings")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadableEvent<'a> {
+    pub tx_hash: [u8; 32],
+    pub lt: u64,
+    pub time: u32,
+    pub seq: u32,
+    pub event_class: u64,
+    pub event_name: &'a str,
+    pub topics: Vec<&'a [u8]>,
+    /// Canonical `AvmEventFieldList` bytes; `decode_event_fields` reads them.
+    pub fields_binary: &'a [u8],
+}
+
+/// The result of one internal-event read request: the index of the request
+/// and the events of its ring, oldest first and newest last. A key that holds
+/// no ring has no events.
+#[cfg(feature = "event-rings")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InternalEventReadResult<'a> {
+    pub request_index: u16,
+    pub events: Vec<ReadableEvent<'a>>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InternalMessage<'a> {
     pub flags: u8,
     pub method_id: u64,
-    pub value_main: AvmAmount,
     pub fuel_fee_shells: AvmAmount,
     pub created_lt: u64,
     pub created_at: u32,
@@ -211,7 +241,6 @@ impl InternalMessage<'_> {
 pub struct ExternalMessage<'a> {
     pub flags: u8,
     pub method_id: u64,
-    pub value_main: AvmAmount,
     pub fuel_fee_shells: AvmAmount,
     pub nonce: u64,
     pub created_at: u32,
@@ -255,13 +284,6 @@ impl<'a> CanonicalMessage<'a> {
         match self {
             Self::Internal(message) => message.destination,
             Self::External(message) => message.destination,
-        }
-    }
-
-    pub const fn value_main(self) -> AvmAmount {
-        match self {
-            Self::Internal(message) => message.value_main,
-            Self::External(message) => message.value_main,
         }
     }
 
@@ -309,11 +331,131 @@ pub struct MessageInput<'a> {
     pub destination: AccountAddress,
     pub selected_code_id: SelectedCodeId,
     pub required_state_output_mode: StateOutputMode,
-    pub balance_main: AvmAmount,
     pub extra: CurrencyAmounts<'a>,
     pub state: &'a [u8],
     pub message: CanonicalMessage<'a>,
     pub internal_event_results: &'a [u8],
+}
+
+/// Borrowed constructor fields from the canonical ACDP deployment envelope.
+///
+/// The host owns code/hash, signature, metadata and configured-limit validation.
+/// This view checks the envelope's structural bounds without copying its code
+/// or constructor payload, and does not change `message.body()`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeployInput<'a> {
+    package_id: [u8; 32],
+    owner_id: [u8; 32],
+    ui_name: &'a [u8],
+    salt: &'a [u8],
+    init_data: &'a [u8],
+}
+
+impl<'a> DeployInput<'a> {
+    pub const fn package_id(self) -> [u8; 32] {
+        self.package_id
+    }
+
+    pub const fn owner_id(self) -> [u8; 32] {
+        self.owner_id
+    }
+
+    pub const fn ui_name(self) -> &'a [u8] {
+        self.ui_name
+    }
+
+    pub const fn salt(self) -> &'a [u8] {
+        self.salt
+    }
+
+    pub const fn init_data(self) -> &'a [u8] {
+        self.init_data
+    }
+}
+
+impl<'a> MessageInput<'a> {
+    /// The results of the internal-event reads that this message declares, in
+    /// declaration order: each exact requested key with the events of its
+    /// ring, oldest first and newest last. A message that declares no read has
+    /// none. Results that do not answer exactly the declared reads return
+    /// `InvalidLength` (another count) or `InvalidValue` (another order).
+    #[cfg(feature = "event-rings")]
+    pub fn internal_event_reads(
+        self,
+    ) -> Result<Vec<(InternalEventReadRequest, Vec<ReadableEvent<'a>>)>, DecodeError> {
+        let results = decode_internal_event_results(self.internal_event_results)?;
+        let requests = match self.message {
+            CanonicalMessage::Internal(message) => message.event_reads,
+            CanonicalMessage::External(_) => None,
+        };
+        if results.len() != requests.map_or(0, InternalEventReadRequests::len) {
+            return Err(DecodeError::InvalidLength);
+        }
+        requests
+            .into_iter()
+            .flat_map(InternalEventReadRequests::iter)
+            .zip(results)
+            .enumerate()
+            .map(|(index, (request, result))| {
+                if usize::from(result.request_index) == index {
+                    Ok((request, result.events))
+                } else {
+                    Err(DecodeError::InvalidValue)
+                }
+            })
+            .collect()
+    }
+
+    /// Reads this init call's constructor envelope. Ordinary calls return
+    /// `InvalidValue`; malformed or incomplete envelopes return a decode error.
+    pub fn deploy(self) -> Result<DeployInput<'a>, DecodeError> {
+        if !self.message.is_deploy() {
+            return Err(DecodeError::InvalidValue);
+        }
+        let body = self.message.body();
+        let mut tail = Reader::with_position(body, 288)?;
+        if read_fixed_at::<4>(body, 0)? != *b"ACDP" {
+            return Err(DecodeError::BadMagic);
+        }
+        let flags = read_u16_at(body, 4)?;
+        if flags & !0x3f != 0 {
+            return Err(DecodeError::UnknownTag);
+        }
+        if read_u16_at(body, 6)? != 0 {
+            return Err(DecodeError::NonZeroReserved);
+        }
+        // Offset 286 is function_count: the inline code's functions, 0 without code.
+        if read_u32_at(body, 272)? == 0 && read_u16_at(body, 286)? != 0 {
+            return Err(DecodeError::InvalidValue);
+        }
+        let owner_key = read_fixed_at::<32>(body, 200)?;
+        let owner_key_set = flags & 0x10 != 0;
+        if owner_key_set == (owner_key == [0; 32]) || (flags & 8 != 0 && owner_key_set) {
+            return Err(DecodeError::InvalidValue);
+        }
+        let abi_len = to_usize(read_u32_at(body, 280)?)?;
+        if abi_len == 0 && read_fixed_at::<32>(body, 232)? != [0; 32] {
+            return Err(DecodeError::InvalidValue);
+        }
+        let ui_name = tail.take(usize::from(read_u16_at(body, 264)?))?;
+        let salt = tail.take(usize::from(read_u16_at(body, 266)?))?;
+        let init_data = tail.take(to_usize(read_u32_at(body, 268)?)?)?;
+        tail.take(to_usize(read_u32_at(body, 272)?)?)?;
+        tail.take(to_usize(read_u32_at(body, 276)?)?)?;
+        tail.take(abi_len)?;
+        tail.take(usize::from(read_u16_at(body, 284)?))?;
+        if flags & 0x20 != 0 {
+            tail.take(64)?;
+        }
+        tail.finish()?;
+        Ok(DeployInput {
+            package_id: read_fixed_at(body, 40)?,
+            owner_id: read_fixed_at(body, 136)?,
+            ui_name,
+            salt,
+            init_data,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -322,7 +464,6 @@ pub struct BatchInput<'a> {
     pub destination: AccountAddress,
     pub selected_code_id: SelectedCodeId,
     pub required_state_output_mode: StateOutputMode,
-    pub balance_main: AvmAmount,
     pub extra: CurrencyAmounts<'a>,
     pub state: &'a [u8],
     offsets: &'a [u8],
@@ -397,7 +538,6 @@ pub fn decode_message_input(bytes: &[u8]) -> Result<MessageInput<'_>, DecodeErro
     let selected_code_id = reader.array()?;
     let required_state_output_mode = read_state_output_mode(reader.u8()?)?;
     require_zero(reader.take(7)?)?;
-    let balance_main = reader.u128()?;
     let extra = read_currency_amounts(&mut reader)?;
     let state = reader.length_prefixed_u32()?;
     let message_bytes = reader.length_prefixed_u32()?;
@@ -433,7 +573,6 @@ pub fn decode_message_input(bytes: &[u8]) -> Result<MessageInput<'_>, DecodeErro
         destination,
         selected_code_id,
         required_state_output_mode,
-        balance_main,
         extra,
         state,
         message,
@@ -451,7 +590,6 @@ pub fn decode_batch_input(bytes: &[u8]) -> Result<BatchInput<'_>, DecodeError> {
     let selected_code_id = reader.array()?;
     let required_state_output_mode = read_state_output_mode(reader.u8()?)?;
     require_zero(reader.take(7)?)?;
-    let balance_main = reader.u128()?;
     let extra = read_currency_amounts(&mut reader)?;
     let state = reader.length_prefixed_u32()?;
     let message_count = reader.u32()?;
@@ -492,7 +630,6 @@ pub fn decode_batch_input(bytes: &[u8]) -> Result<BatchInput<'_>, DecodeError> {
         destination,
         selected_code_id,
         required_state_output_mode,
-        balance_main,
         extra,
         state,
         offsets,
@@ -500,6 +637,107 @@ pub fn decode_batch_input(bytes: &[u8]) -> Result<BatchInput<'_>, DecodeError> {
         message_count,
         internal_event_results,
     })
+}
+
+/// Reads an `InternalEventReadResults` frame, the results of the declared
+/// internal-event reads, as `MessageInput` and `BatchInput` carry it in
+/// `internal_event_results`. An empty slice has no results.
+#[cfg(feature = "event-rings")]
+pub fn decode_internal_event_results(
+    bytes: &[u8],
+) -> Result<Vec<InternalEventReadResult<'_>>, DecodeError> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut reader = Reader::new(bytes);
+    let result_count = reader.u16()?;
+    require_zero(reader.take(2)?)?;
+    // Each result takes at least its 4-byte header.
+    let mut results = Vec::with_capacity(usize::from(result_count).min(bytes.len() / 4));
+    for _ in 0..result_count {
+        let request_index = reader.u16()?;
+        let event_count = reader.u8()?;
+        require_zero(reader.take(1)?)?;
+        let mut events = Vec::with_capacity(usize::from(event_count));
+        for _ in 0..event_count {
+            events.push(read_readable_event(&mut reader)?);
+        }
+        results.push(InternalEventReadResult { request_index, events });
+    }
+    reader.finish()?;
+    Ok(results)
+}
+
+#[cfg(feature = "event-rings")]
+fn read_readable_event<'a>(reader: &mut Reader<'a>) -> Result<ReadableEvent<'a>, DecodeError> {
+    let tx_hash = reader.array()?;
+    let lt = reader.u64()?;
+    let time = reader.u32()?;
+    let seq = reader.u32()?;
+    let event_class = reader.u64()?;
+    let name_len = usize::from(reader.u16()?);
+    let topic_count = reader.u16()?;
+    let fields_len = to_usize(reader.u32()?)?;
+    let event_name =
+        core::str::from_utf8(reader.take(name_len)?).map_err(|_| DecodeError::InvalidValue)?;
+    let mut topics = Vec::new();
+    for _ in 0..topic_count {
+        let topic_len = usize::from(reader.u16()?);
+        topics.push(reader.take(topic_len)?);
+    }
+    let fields_binary = reader.take(fields_len)?;
+    Ok(ReadableEvent { tx_hash, lt, time, seq, event_class, event_name, topics, fields_binary })
+}
+
+/// Reads a canonical `AvmEventFieldList`, the fields of an event intent,
+/// such as `ReadableEvent::fields_binary`; the inverse of
+/// `encode_event_fields`. Field names must be strictly ascending.
+#[cfg(feature = "event-rings")]
+pub fn decode_event_fields(bytes: &[u8]) -> Result<Vec<EventField>, DecodeError> {
+    let mut reader = Reader::new(bytes);
+    let count = reader.u16()?;
+    require_zero(reader.take(2)?)?;
+    let mut fields = Vec::new();
+    let mut previous_name: Option<&[u8]> = None;
+    for _ in 0..count {
+        let name_len = usize::from(reader.u16()?);
+        let kind = reader.u8()?;
+        let value_len = usize::from(reader.u16()?);
+        let name = reader.take(name_len)?;
+        let value = reader.take(value_len)?;
+        let name = core::str::from_utf8(name).map_err(|_| DecodeError::InvalidValue)?;
+        if previous_name.is_some_and(|previous| previous >= name.as_bytes()) {
+            return Err(DecodeError::Unsorted);
+        }
+        previous_name = Some(name.as_bytes());
+        let value = match kind {
+            0 if value.is_empty() => EventValue::Null,
+            1 if matches!(value, [0] | [1]) => EventValue::Bool(value == [1]),
+            2 => EventValue::U64(u64::from_le_bytes(event_value(value)?)),
+            3 => EventValue::I64(i64::from_le_bytes(event_value(value)?)),
+            4 => EventValue::U128(u128::from_le_bytes(event_value(value)?)),
+            5 => EventValue::I128(i128::from_le_bytes(event_value(value)?)),
+            6 => EventValue::Text(String::from(
+                core::str::from_utf8(value).map_err(|_| DecodeError::InvalidValue)?,
+            )),
+            7 => EventValue::Data(value.to_vec()),
+            8 => EventValue::Address(AccountAddress {
+                dapp_id: event_value(value.get(..32).ok_or(DecodeError::InvalidValue)?)?,
+                account_id: event_value(value.get(32..).ok_or(DecodeError::InvalidValue)?)?,
+            }),
+            0 | 1 => return Err(DecodeError::InvalidValue),
+            _ => return Err(DecodeError::UnknownTag),
+        };
+        fields.push(EventField { name: String::from(name), value });
+    }
+    reader.finish()?;
+    Ok(fields)
+}
+
+/// A fixed-size event field value; another size is `InvalidValue`.
+#[cfg(feature = "event-rings")]
+fn event_value<const N: usize>(value: &[u8]) -> Result<[u8; N], DecodeError> {
+    value.try_into().map_err(|_| DecodeError::InvalidValue)
 }
 
 fn decode_canonical_message(bytes: &[u8]) -> Result<CanonicalMessage<'_>, DecodeError> {
@@ -524,16 +762,16 @@ fn decode_internal_message(bytes: &[u8]) -> Result<InternalMessage<'_>, DecodeEr
     {
         return Err(DecodeError::InvalidValue);
     }
-    require_zero(header.get(60..64).ok_or(DecodeError::UnexpectedEof)?)?;
+    require_zero(header.get(44..48).ok_or(DecodeError::UnexpectedEof)?)?;
     let extra_count = read_u16_at(header, 2)?;
     let body_len = to_usize(read_u32_at(header, 4)?)?;
     let source = AccountAddress {
-        dapp_id: read_array_at(header, 64)?,
-        account_id: read_array_at(header, 96)?,
+        dapp_id: read_array_at(header, 48)?,
+        account_id: read_array_at(header, 80)?,
     };
     let destination = AccountAddress {
-        dapp_id: read_array_at(header, 128)?,
-        account_id: read_array_at(header, 160)?,
+        dapp_id: read_array_at(header, 112)?,
+        account_id: read_array_at(header, 144)?,
     };
     if is_zero_address(source) || is_zero_address(destination) {
         return Err(DecodeError::InvalidValue);
@@ -606,10 +844,9 @@ fn decode_internal_message(bytes: &[u8]) -> Result<InternalMessage<'_>, DecodeEr
     Ok(InternalMessage {
         flags,
         method_id: read_u64_at(header, 8)?,
-        value_main: read_u128_at(header, 16)?,
-        fuel_fee_shells: read_u128_at(header, 32)?,
-        created_lt: read_u64_at(header, 48)?,
-        created_at: read_u32_at(header, 56)?,
+        fuel_fee_shells: read_u128_at(header, 16)?,
+        created_lt: read_u64_at(header, 32)?,
+        created_at: read_u32_at(header, 40)?,
         source,
         destination,
         callback,
@@ -629,18 +866,18 @@ fn decode_external_message(bytes: &[u8]) -> Result<ExternalMessage<'_>, DecodeEr
     {
         return Err(DecodeError::InvalidValue);
     }
-    require_zero(header.get(162..208).ok_or(DecodeError::UnexpectedEof)?)?;
-    let signature_len = read_u16_at(header, 160)?;
+    require_zero(header.get(146..192).ok_or(DecodeError::UnexpectedEof)?)?;
+    let signature_len = read_u16_at(header, 144)?;
     if signature_len != 64 {
         return Err(DecodeError::InvalidLength);
     }
     let extra_count = read_u16_at(header, 2)?;
     let body_len = to_usize(read_u32_at(header, 4)?)?;
     let destination = AccountAddress {
-        dapp_id: read_array_at(header, 64)?,
-        account_id: read_array_at(header, 96)?,
+        dapp_id: read_array_at(header, 48)?,
+        account_id: read_array_at(header, 80)?,
     };
-    let pubkey = read_array_at(header, 128)?;
+    let pubkey = read_array_at(header, 112)?;
     if is_zero_address(destination) || pubkey == [0; 32] {
         return Err(DecodeError::InvalidValue);
     }
@@ -654,11 +891,10 @@ fn decode_external_message(bytes: &[u8]) -> Result<ExternalMessage<'_>, DecodeEr
     Ok(ExternalMessage {
         flags,
         method_id: read_u64_at(header, 8)?,
-        value_main: read_u128_at(header, 16)?,
-        fuel_fee_shells: read_u128_at(header, 32)?,
-        nonce: read_u64_at(header, 48)?,
-        created_at: read_u32_at(header, 56)?,
-        expire_at: read_u32_at(header, 60)?,
+        fuel_fee_shells: read_u128_at(header, 16)?,
+        nonce: read_u64_at(header, 32)?,
+        created_at: read_u32_at(header, 40)?,
+        expire_at: read_u32_at(header, 44)?,
         destination,
         pubkey,
         extra,
@@ -799,10 +1035,6 @@ impl<'a> Reader<'a> {
 
     fn u64(&mut self) -> Result<u64, DecodeError> {
         Ok(u64::from_le_bytes(self.fixed()?))
-    }
-
-    fn u128(&mut self) -> Result<u128, DecodeError> {
-        Ok(u128::from_le_bytes(self.fixed()?))
     }
 
     fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {

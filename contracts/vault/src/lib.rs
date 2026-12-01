@@ -45,8 +45,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
     let body = input.message.body();
     if method == ids::TOPUP {
         no_body(body)?;
-        if input.message.value_main() != 0
-            || input.message.extra().is_empty()
+        if input.message.extra().is_empty()
             || input
                 .message
                 .extra()
@@ -66,17 +65,17 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             .message
             .extra()
             .iter()
-            .any(|c| c.currency_id != 2 || c.amount == 0)
+            .any(|c| (c.currency_id != PRINCIPAL_ECC && c.currency_id != 2) || c.amount == 0)
         {
             return Err(E_VALUE);
         }
-        let amount = input.message.value_main();
+        let amount = principal(input.message.extra());
         if amount == 0 {
             return Err(E_VALUE);
         }
         if s.held()?
             .checked_add(amount)
-            .is_none_or(|v| v > input.balance_main)
+            .is_none_or(|v| v > principal(input.extra))
         {
             return Err(E_BALANCE);
         }
@@ -108,7 +107,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             if amount == 0 {
                 return Err(E_EMPTY);
             }
-            if input.balance_main < s.held()?
+            if principal(input.extra) < s.held()?
                 || !input
                     .extra
                     .iter()
@@ -128,9 +127,8 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             out.outbound_intents.push(OutboundIntent {
                 input_index: 0,
                 destination: member.destination,
-                value_main: amount,
-                fuel_fee_shells: fuel,
-                extra: vec![],
+                                fuel_fee_shells: fuel,
+                extra: vec![avm_contract_sdk::CurrencyAmount { currency_id: PRINCIPAL_ECC, amount }],
                 method_id: ids::RECEIVE,
                 body: payment_body(i as u8, nonce, amount),
             });
@@ -234,19 +232,19 @@ fn callback(input: MessageInput<'_>, mut s: State) -> HubResult<MessageOutput> {
         || message.created_lt <= m.after_lt
         || message.created_lt <= m.last_callback_lt
         || message.has_callback_request()
-        || message.extra.iter().any(|c| c.currency_id != 2)
+        || message.extra.iter().any(|c| c.currency_id != PRINCIPAL_ECC && c.currency_id != 2)
     {
         return Err(E_CALLBACK);
     }
     let success = h.status_code == 0;
     if success {
-        if message.value_main != 0 || message.body != payment_body(i as u8, m.nonce, m.pending) {
+        if principal(message.extra) != 0 || message.body != payment_body(i as u8, m.nonce, m.pending) {
             return Err(E_CALLBACK);
         }
         s.members[i].paid = m.paid.checked_add(m.pending).ok_or(E_OVERFLOW)?;
         s.paid = s.paid.checked_add(m.pending).ok_or(E_OVERFLOW)?;
     } else {
-        if message.value_main != m.pending || !message.body.is_empty() {
+        if principal(message.extra) != m.pending || !message.body.is_empty() {
             return Err(E_CALLBACK);
         }
         s.members[i].claimable = m.claimable.checked_add(m.pending).ok_or(E_OVERFLOW)?;
@@ -269,7 +267,7 @@ fn callback(input: MessageInput<'_>, mut s: State) -> HubResult<MessageOutput> {
 }
 
 fn zero_value(input: &MessageInput<'_>) -> HubResult<()> {
-    if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+    if !input.message.extra().is_empty() {
         Err(E_VALUE)
     } else {
         Ok(())
@@ -326,4 +324,23 @@ fn finish(s: State, name: &str, index: u8, amount: u128) -> HubResult<MessageOut
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_message_contract!(RevenueVault, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(NetworkRevenueVault, arena_bytes = 262_144);
+
+/// Explicit principal (NACKL ECC1); SHELL ECC2 is reserved for fuel.
+pub const PRINCIPAL_ECC: u32 = 1;
+pub fn principal(extra: avm_contract_sdk::CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_ECC).map_or(0, |c| c.amount)
+}
+
+/// Immutable wallet bindings for a fresh deployment; core rules are unchanged.
+pub type NetworkRevenueVault = avm_wallet_gateway::Gateway<RevenueVault,true,NetworkWalletPolicy>;
+
+/// Verified key delegation adds only identities recognized by application state.
+pub struct NetworkWalletPolicy;
+impl avm_wallet_gateway::WalletPolicy for NetworkWalletPolicy {
+    const ENABLED:bool=true;
+    fn has_role(state:&[u8],key:&[u8;32])->bool {
+        State::decode(state).is_ok_and(|s| s.config.signers.contains(key) || s.config.members[..usize::from(s.config.count)].iter().any(|m|m.key==*key))
+    }
+    fn transient(method:u64)->bool { matches!(method,ids::TOPUP|ids::DEPOSIT) }
+}

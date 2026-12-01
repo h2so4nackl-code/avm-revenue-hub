@@ -7,3 +7,5 @@ __pycache__/
 /evidence/avm-e2e.json
 
 /tests/fixtures/*/target/
+
+*.pyc

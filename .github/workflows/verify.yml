@@ -1,4 +1,4 @@
-name: AVM revenue hub checks
+name: SDK067 revenue-hub qualification
 on:
   push:
   pull_request:
@@ -7,25 +7,21 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install pinned Rust
-        run: |
-          rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
-          rustup target add wasm32-unknown-unknown --toolchain 1.93.0
-      - name: Download and verify pinned AVM release
-        run: |
-          bash scripts/install_runtime.sh
-          bash scripts/install_binaryen.sh
-      - name: Validate contracts and actual local stand journey
-        run: bash scripts/check.sh
-      - name: Upload validation evidence
+      - name: Install pinned guest compiler
+        run: rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+      - name: Download and verify official pinned SDK
+        run: bash scripts/install-sdk067.sh
+      - name: Native regressions, deployment build and actual local WASM
+        run: bash scripts/check-sdk067.sh
+      - name: Preserve qualification results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sdk020-validation-evidence
-          path: evidence/
+          name: sdk067-revenue-hub-qualification
+          path: evidence/sdk067/

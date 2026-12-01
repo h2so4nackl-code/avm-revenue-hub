@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# SDK067 qualification dispatch; historical gate below is for its original SDK.
+_sdk067_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$_sdk067_root/MIGRATION-SDK067.md" ]]; then
+  exec bash "$_sdk067_root/scripts/check-sdk067.sh" "$@"
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 sdk="${1:-$root/.runtime/avm-sdk-linux-x86_64}"
 optimizer="${2:-$root/.runtime/binaryen-version_133/bin/wasm-opt}"

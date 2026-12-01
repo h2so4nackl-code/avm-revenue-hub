@@ -1,13 +1,7 @@
 [descriptor]
-execution_mode = "account_batch"
-state_schema_id = "abc99b4f8247c763046e73dde1b6095cf9c578641b74bfab7ce53b68d30d94d1"
-
-[descriptor.batch]
-max_batch_messages = 256
-max_batch_state_bytes = 131072
-max_batch_input_bytes = 262144
-max_batch_output_bytes = 262144
-batch_min_fuel_fee_shells = 1
+owner_key_offset = 8
+execution_mode = "message_isolated"
+state_schema_id = "0c1580ba0f5caa0f3ae343971e1fdcab34f2d8b68e73b658b98a945be177b9f2"
 
 [abi]
 state_root_type_id = 1
@@ -125,3 +119,64 @@ message = "receipt replay"
 status_code = 3203
 name = "overflow"
 message = "overflow"
+
+[build]
+stack_bytes=32768
+arena_bytes = 1048576
+max_memory_bytes = 2097152
+
+[[abi.types]]
+id = 10
+kind="bytes"
+name="wallet_setup_args"
+
+[[abi.methods]]
+name="wallet.gateway.initialize"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.gateway.deploy_child"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.send"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.receive"
+
+[[abi.methods]]
+name="wallet.callback"
+
+[[abi.types]]
+id=11
+kind="bytes"
+name="wallet_returned_currencies"
+
+[[abi.types]]
+id=12
+kind="u64"
+name="wallet_execution_status"
+
+[[abi.events]]
+name="wallet.callback"
+
+[[abi.events.fields]]
+id=1
+type_id=11
+name="extra"
+
+[[abi.events.fields]]
+id=2
+type_id=12
+name="status_code"
+
+# SDK067_DYNAMIC_WALLETS_V2: 64 full wallet identities; header 6192 bytes.
+[[abi.methods]]
+name="wallet.gateway.register"
+input_type_id=10
+
+[[abi.errors]]
+status_code=6700
+name="invalid_wallet_route"
+message="invalid setup, identity delegation or wallet route"

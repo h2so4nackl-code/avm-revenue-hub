@@ -129,7 +129,7 @@ pub fn message(s: &Spec) -> Vec<u8> {
     if s.source.is_none() {
         b.extend_from_slice(&[0; 64]);
     }
-    b
+    ecc_message(b, s.value)
 }
 pub fn frame(state: &[u8], s: &Spec) -> Vec<u8> {
     let mut b = Vec::from(*b"ACMI");
@@ -152,8 +152,8 @@ pub fn frame(state: &[u8], s: &Spec) -> Vec<u8> {
     b.extend_from_slice(&[0x44; 32]);
     b.push(s.mode as u8);
     b.extend_from_slice(&[0; 7]);
-    b.extend_from_slice(&s.balance.to_le_bytes());
-    extras(&mut b, &[(2, s.shells)], true);
+
+    extras(&mut b, &[(1, s.balance), (2, s.shells)], true);
     b.extend_from_slice(&(state.len() as u32).to_le_bytes());
     b.extend_from_slice(state);
     let msg = message(s);
@@ -358,7 +358,6 @@ pub fn batch_frame(state: &[u8], messages: &[Vec<u8>]) -> Vec<u8> {
     b.extend_from_slice(&[0x44; 32]);
     b.push(1);
     b.extend_from_slice(&[0; 7]);
-    b.extend_from_slice(&0u128.to_le_bytes());
     extras(&mut b, &[(2, 1_000_000)], true);
     b.extend_from_slice(&(state.len() as u32).to_le_bytes());
     b.extend_from_slice(state);
@@ -374,5 +373,24 @@ pub fn batch_frame(state: &[u8], messages: &[Vec<u8>]) -> Vec<u8> {
     }
     b.extend_from_slice(&4u32.to_le_bytes());
     b.extend_from_slice(&[0; 4]);
+    b
+}
+
+// Test fixture migration: encode an explicit ECC1 amount, never a removed
+// native-value field. Business expectations retain the original amounts.
+fn ecc_message(mut b: Vec<u8>, value: u128) -> Vec<u8> {
+    let old_header = if b[0] == 1 { 208 } else { 192 };
+    let mut extra_offset = old_header;
+    if b[0] == 0 {
+        if b[1] & 1 != 0 { extra_offset += 100; }
+        if b[1] & 4 != 0 { extra_offset += 8; }
+    }
+    if value != 0 {
+        let n=u16::from_le_bytes(b[2..4].try_into().unwrap());
+        b[2..4].copy_from_slice(&(n+1).to_le_bytes());
+        let mut entry=1u32.to_le_bytes().to_vec();entry.extend(value.to_le_bytes());
+        b.splice(extra_offset..extra_offset,entry);
+    }
+    b.drain(16..32);
     b
 }

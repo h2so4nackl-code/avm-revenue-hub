@@ -50,7 +50,7 @@ fn authorized_receipt_echoes_body_and_emits_audit_intent() {
     assert_eq!(out.outbound_intents.len(), 1);
     assert_eq!(out.outbound_intents[0].destination, address(9));
     assert_eq!(out.outbound_intents[0].method_id, ids::AUDIT_RECORD);
-    assert_eq!(out.outbound_intents[0].value_main, 0);
+    assert_eq!(out.outbound_intents[0].extra.iter().find(|c| c.currency_id == 1).map_or(0, |c| c.amount), 0);
     assert_eq!(
         received(&apply(&s, out.state_update.as_ref().unwrap())),
         Ok(500)
