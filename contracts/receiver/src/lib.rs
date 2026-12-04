@@ -19,26 +19,26 @@ impl Contract for PayoutReceiver {
     }
 }
 fn initialize(input: MessageInput<'_>) -> HubResult<MessageOutput> {
-    let Caller::External(owner) = input.caller else {
+    // The owner key sits at owner_key_offset 0: the deploy owner_id.
+    let owner = input.deploy().map_err(|_| E_ARGS)?.owner_id();
+    if owner == [0; 32] {
         return Err(E_RECEIVER_AUTH);
-    };
-    let body = deploy_data(input.message.body())?;
+    }
+    let body = input.deploy().map_err(|_| E_ARGS)?.init_data();
     if body.len() != 88
         || body[65..72] != [0; 7]
         || body[64] >= MAX_MEMBERS as u8
         || !input.state.is_empty()
-        || input.message.value_main() != 0
         || !input.message.extra().is_empty()
     {
         return Err(E_RECEIVER_ARGS);
     }
-    let audit = address_at(body, 0)?;
+    let mut audit = address_at(body, 0)?;
+    if audit.dapp_id == [0; 32] {
+        audit.dapp_id = input.destination.dapp_id;
+    }
     let fuel = u128_at(body, 72)?;
-    if !nonzero_address(audit)
-        || audit == input.destination
-        || audit.dapp_id != input.destination.dapp_id
-        || fuel == 0
-    {
+    if !nonzero_address(audit) || audit == input.destination || fuel == 0 {
         return Err(E_RECEIVER_ARGS);
     }
     let mut b = vec![0; STATE_BYTES];
@@ -67,7 +67,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             return Err(E_RECEIVER_AUTH);
         };
         no_body(body)?;
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_RECEIVER_ARGS);
         }
         return Ok(MessageOutput::success(StateUpdate::FullReplace(b.to_vec())));
@@ -76,7 +76,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         if input.caller != Caller::External(owner) {
             return Err(E_RECEIVER_AUTH);
         }
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_RECEIVER_ARGS);
         }
         let mut next = b.to_vec();
@@ -85,10 +85,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
                 return Err(E_RECEIVER_ARGS);
             }
             let vault = address_at(body, 0)?;
-            if !nonzero_address(vault)
-                || vault == input.destination
-                || vault.dapp_id != input.destination.dapp_id
-            {
+            if !nonzero_address(vault) || vault == input.destination {
                 return Err(E_RECEIVER_ARGS);
             }
             put_address(&mut next, 96, vault);
@@ -118,31 +115,23 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
     let (index, nonce, amount) = read_payment(body)?;
     if index != usize::from(b[160])
         || nonce <= u64_at(b, 168)?
-        || amount != message.value_main
-        || !message.extra.is_empty()
+        || amount != principal(message.extra)
+        || message.extra.len() != 1
     {
         return Err(E_RECEIVER_ARGS);
     }
     let mut next = b.to_vec();
     next[168..176].copy_from_slice(&nonce.to_le_bytes());
     next[176..192].copy_from_slice(
-        &u128_at(b, 176)?
-            .checked_add(amount)
-            .ok_or(E_RECEIVER_ARGS)?
-            .to_le_bytes(),
+        &u128_at(b, 176)?.checked_add(amount).ok_or(E_RECEIVER_ARGS)?.to_le_bytes(),
     );
-    next[192..200].copy_from_slice(
-        &u64_at(b, 192)?
-            .checked_add(1)
-            .ok_or(E_RECEIVER_ARGS)?
-            .to_le_bytes(),
-    );
+    next[192..200]
+        .copy_from_slice(&u64_at(b, 192)?.checked_add(1).ok_or(E_RECEIVER_ARGS)?.to_le_bytes());
     let mut out = MessageOutput::success(StateUpdate::FullReplace(next));
     out.callback_result_body = body.to_vec();
     out.outbound_intents.push(OutboundIntent {
         input_index: 0,
         destination: address_at(b, 32)?,
-        value_main: 0,
         fuel_fee_shells: u128_at(b, 200)?,
         extra: vec![],
         method_id: ids::AUDIT_RECORD,
@@ -161,4 +150,4 @@ pub fn vault_address(b: &[u8]) -> HubResult<AccountAddress> {
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_message_contract!(PayoutReceiver, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(PayoutReceiver);

@@ -1,4 +1,5 @@
 mod support;
+use avm_contract_sdk::AccountAddress;
 use avm_revenue_core::{vault::*, *};
 use avm_revenue_vault::RevenueVault;
 use support::*;
@@ -17,29 +18,17 @@ fn sixteen_beneficiaries_can_hold_and_settle_full_u128_revenue_concurrently() {
     c.count = 16;
     for (i, m) in c.members.iter_mut().enumerate() {
         *m = Member {
-            key: [0x61 + i as u8; 32],
+            wallet: wallet([0x61 + i as u8; 32]),
             destination: address(2 + i as u8),
             weight: 625,
         };
     }
-    let spec = Spec {
-        deploy: true,
-        body: envelope(&c.encode()),
-        ..Spec::default()
-    };
+    let spec = Spec { deploy: true, body: envelope(&init_data(&c)), ..Spec::default() };
     let state = initialize::<RevenueVault>(&spec);
-    let mut v = Vault {
-        state,
-        time: 10,
-        lt: 10,
-    };
+    let mut v = Vault { state, time: 10, lt: 10 };
     v.deposit(u128::MAX);
     for i in 0..16 {
-        assert_eq!(
-            v.call(c.members[i].key, ids::CLAIM, vec![i as u8], 0)
-                .status_code,
-            0
-        );
+        assert_eq!(v.call([0x61 + i as u8; 32], ids::CLAIM, vec![i as u8], 0).status_code, 0);
     }
     assert_eq!(v.snapshot().held(), Ok(15));
     for i in (0..16).rev() {
@@ -51,19 +40,34 @@ fn sixteen_beneficiaries_can_hold_and_settle_full_u128_revenue_concurrently() {
 }
 
 #[test]
-fn initialization_rejects_an_untested_cross_dapp_destination() {
+fn initialization_preserves_a_full_cross_dapp_destination() {
     let mut c = config();
-    c.members[0].destination.dapp_id = [0x22; 32];
+    c.members[0].destination = AccountAddress { dapp_id: [0x22; 32], account_id: [0x22; 32] };
+    let spec = Spec { deploy: true, body: envelope(&c.encode()), ..Spec::default() };
+    let state = initialize::<RevenueVault>(&spec);
+    assert_eq!(Config::decode(&state[..CONFIG_BYTES]).unwrap(), c);
+}
+#[test]
+fn publication_deploy_places_member_receivers_in_its_own_dapp() {
+    // A publication deploy creates a DApp whose id is the vault's own id.
+    let first = AccountAddress { dapp_id: [0x44; 32], account_id: [0x44; 32] };
     let spec = Spec {
         deploy: true,
-        body: envelope(&c.encode()),
+        destination: first,
+        body: envelope(&init_data(&config())),
         ..Spec::default()
     };
-    let bytes = frame(&[], &spec);
-    fails(
-        &<RevenueVault as avm_contract_sdk::Contract>::init(input(&bytes)),
-        E_ARGS,
-    );
+    let state = initialize::<RevenueVault>(&spec);
+    let placed = Config::decode(&state[..CONFIG_BYTES]).unwrap();
+    for (member, named) in placed.members.iter().zip(config().members).take(3) {
+        let a = member.destination;
+        assert_eq!((a.dapp_id, a.account_id), (first.dapp_id, named.destination.account_id));
+    }
+    // The same checks apply: its own account id is refused.
+    let mut c = config();
+    c.members[0].destination = first;
+    let bytes = frame(&[], &Spec { body: envelope(&init_data(&c)), ..spec });
+    fails(&<RevenueVault as avm_contract_sdk::Contract>::init(input(&bytes)), E_ARGS);
 }
 #[test]
 fn shareholder_weights_must_sum_to_10000() {
@@ -80,7 +84,7 @@ fn duplicate_signers_are_rejected() {
 #[test]
 fn duplicate_recipient_keys_are_rejected() {
     let mut c = config();
-    c.members[1].key = c.members[0].key;
+    c.members[1].wallet = c.members[0].wallet;
     assert_eq!(Config::decode(&c.encode()), Err(E_ARGS));
 }
 #[test]
@@ -102,10 +106,11 @@ fn invalid_member_count_or_unused_entries_are_rejected() {
 }
 #[test]
 fn zero_keys_addresses_weights_and_reserves_are_rejected() {
-    for kind in 0..4 {
+    for kind in 0..5 {
         let mut c = config();
         match kind {
-            0 => c.members[0].key = [0; 32],
+            0 => c.members[0].wallet = zero_address(),
+            3 => c.signers[2] = zero_address(),
             1 => c.members[0].destination = zero_address(),
             2 => c.members[0].weight = 0,
             _ => c.initial_fuel = 0,
@@ -117,10 +122,7 @@ fn zero_keys_addresses_weights_and_reserves_are_rejected() {
 fn entitlement_matches_integer_reference_for_small_values() {
     for total in 0..1000 {
         for weight in [1, 100, 3333, 5000, 9999, 10000] {
-            assert_eq!(
-                entitlement(total, weight),
-                Ok(total * u128::from(weight) / 10000)
-            );
+            assert_eq!(entitlement(total, weight), Ok(total * u128::from(weight) / 10000));
         }
     }
 }
@@ -170,18 +172,28 @@ fn carried_rounding_dust_becomes_claimable() {
     v.deposit(3);
     assert_eq!(v.snapshot().dust(), Ok(0));
     assert_eq!(
-        v.snapshot().members[..3]
-            .iter()
-            .map(|m| m.claimable)
-            .collect::<Vec<_>>(),
+        v.snapshot().members[..3].iter().map(|m| m.claimable).collect::<Vec<_>>(),
         vec![5005, 3003, 2002]
     );
 }
 #[test]
-fn principal_state_corruption_fails_closed() {
+fn state_corruption_fails_closed() {
     let mut v = Vault::new();
     v.deposit(1000);
-    for offset in [1792, 1808, 1840, 1841, 1896, 1912, 1928, 1944, 1960] {
+    assert!(State::decode(&v.state).is_ok());
+    assert_eq!(invoke::<RevenueVault>(&v.state, &Spec::default()).status_code, 0);
+    for offset in [
+        2400,
+        2416,
+        2448,
+        2449,
+        2504, // Proposal expiry remains covered alongside the member fields.
+        MEMBER_STATE_BASE,
+        MEMBER_STATE_BASE + 16,
+        MEMBER_STATE_BASE + 32,
+        MEMBER_STATE_BASE + 48,
+        MEMBER_STATE_BASE + 64, // Last-callback LT, at byte 2584.
+    ] {
         let mut s = v.state.clone();
         s[offset] ^= 0x7f;
         assert!(State::decode(&s).is_err(), "{offset}");
@@ -200,29 +212,57 @@ fn config_and_state_truncations_do_not_panic() {
     }
 }
 #[test]
-fn init_rejects_non_manager() {
+fn init_is_permissionless_and_the_config_is_fixed() {
+    // Deploy is permissionless: the same configuration and execution origin
+    // produce the same state for any deployer.
     let s = Spec {
+        time: 0,
         actor: STRANGER,
         deploy: true,
-        body: envelope(&config().encode()),
+        body: envelope(&init_data(&config())),
         ..Spec::default()
     };
     let b = frame(&[], &s);
-    fails(
-        &<RevenueVault as avm_contract_sdk::Contract>::init(input(&b)),
-        E_AUTH,
-    );
+    let out = <RevenueVault as avm_contract_sdk::Contract>::init(input(&b));
+    assert_eq!(apply(&[], out.state_update.as_ref().unwrap()), Vault::new().state);
+    // Only the reserve slot of the configuration ever changes after init.
+    let mut v = Vault::new();
+    v.deposit(1000);
+    v.claim(0);
+    v.settle(0, true);
+    v.governance(SET_FUEL, 20000);
+    v.governance(PAUSE, 0);
+    let mut expected = config();
+    expected.initial_fuel = 20000;
+    assert_eq!(&v.state[..CONFIG_BYTES], &expected.encode()[..]);
+    assert_eq!(&v.state[..200], &config().encode()[..200]);
+    assert_eq!(&v.state[216..CONFIG_BYTES], &config().encode()[216..]);
+}
+#[test]
+fn members_claim_only_from_their_wallets() {
+    let mut v = Vault::new();
+    v.deposit(1000);
+    for actor in [MEMBER_KEYS[1], SIGNERS[0], STRANGER] {
+        fails(&v.call(actor, ids::CLAIM, vec![0], 0), E_AUTH);
+    }
+    // A member key external and the same account id in another DApp are not the wallet.
+    for source in [None, Some(AccountAddress { dapp_id: [0x22; 32], account_id: MEMBER_KEYS[0] })] {
+        let s = Spec {
+            actor: MEMBER_KEYS[0],
+            source,
+            method: ids::CLAIM,
+            body: vec![0],
+            ..Spec::default()
+        };
+        fails(&invoke::<RevenueVault>(&v.state, &s), E_AUTH);
+    }
+    assert_eq!(v.claim(0).status_code, 0);
 }
 #[test]
 fn deposit_requires_value_and_accepts_only_shell_as_extra() {
     let v = Vault::new();
     for extra in [vec![(7, 5)], vec![(2, 5), (7, 6)]] {
-        let s = Spec {
-            method: ids::DEPOSIT,
-            value: 1,
-            extra,
-            ..Spec::default()
-        };
+        let s = Spec { method: ids::DEPOSIT, value: 1, extra, ..Spec::default() };
         fails(&invoke::<RevenueVault>(&v.state, &s), E_VALUE);
     }
     let mut v = v;
@@ -377,7 +417,7 @@ fn payout_refuses_missing_operating_shell_or_insolvent_principal() {
     let mut v = Vault::new();
     v.deposit(1000);
     let mut s = Spec {
-        actor: MEMBER_KEYS[0],
+        source: Some(wallet(MEMBER_KEYS[0])),
         method: ids::CLAIM,
         body: vec![0],
         shells: 9999,
@@ -429,6 +469,56 @@ fn varied_deposits_and_claim_orders_preserve_conservation() {
             let s = v.snapshot();
             let owed: u128 = s.members.iter().map(|m| m.claimable + m.pending).sum();
             assert_eq!(s.received, s.paid + owed + s.dust().unwrap());
+        }
+    }
+}
+
+#[test]
+fn selected_principal_currency_is_distinct_from_shell_and_foreign_assets() {
+    let v = Vault::new();
+    for extra in [vec![(SHELL_CURRENCY_ID, 1000)], vec![(7, 1000)]] {
+        fails(
+            &invoke::<RevenueVault>(
+                &v.state,
+                &Spec { method: ids::DEPOSIT, extra, ..Spec::default() },
+            ),
+            E_VALUE,
+        );
+    }
+    let out = invoke::<RevenueVault>(
+        &v.state,
+        &Spec {
+            method: ids::DEPOSIT,
+            value: 1000,
+            extra: vec![(SHELL_CURRENCY_ID, 50)],
+            ..Spec::default()
+        },
+    );
+    assert_eq!(out.status_code, 0);
+    let mut v = Vault::new();
+    v.deposit(1000);
+    let out = v.claim(0);
+    assert_eq!(
+        out.outbound_intents[0].extra,
+        vec![avm_contract_sdk::CurrencyAmount { currency_id: PRINCIPAL_CURRENCY_ID, amount: 500 }]
+    );
+}
+
+#[test]
+fn callback_optional_shell_refund_cannot_replace_or_add_principal() {
+    for success in [false, true] {
+        for currency in [SHELL_CURRENCY_ID, 7] {
+            let mut v = Vault::new();
+            v.deposit(1000);
+            v.claim(0);
+            let mut spec = v.receipt_spec(0, success);
+            spec.extra = vec![(currency, 17)];
+            let out = invoke::<RevenueVault>(&v.state, &spec);
+            if currency == SHELL_CURRENCY_ID {
+                assert_eq!(out.status_code, 0);
+            } else {
+                fails(&out, E_CALLBACK);
+            }
         }
     }
 }

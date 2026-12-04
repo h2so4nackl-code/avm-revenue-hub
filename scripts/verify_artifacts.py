@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect WASM sections without third-party dependencies."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 
@@ -42,18 +43,21 @@ def exports(data):
         assert name in names, (name,names)
     return names
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--out", type=Path, required=True)
+args = parser.parse_args()
 result = {"status":"PASS", "contracts":{}}
 for contract in ["vault", "receiver", "audit"]:
     directory = ROOT / "contracts" / contract / "target/avm"
     wasm = (directory / "contract.wasm").read_bytes()
     names = exports(wasm)
-    if contract == "audit":
-        assert "process_batch" in names
+    # Every contract is message-isolated and exports no AccountBatch entry point.
+    assert "process_batch" not in names
     result["contracts"][contract] = {
         "exports":names, "host_imports":0,
         "sha256":{name:hashlib.sha256((directory / name).read_bytes()).hexdigest()
                   for name in ["contract.wasm","contract.acab","contract.descriptor"]},
         "wasm_bytes":len(wasm),
     }
-(ROOT / "evidence/artifacts.json").write_text(json.dumps(result,indent=2)+"\n")
+args.out.write_text(json.dumps(result,indent=2)+"\n")
 print("WASM exports, absence of host imports, and artifact SHA-256: PASS")

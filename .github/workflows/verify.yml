@@ -1,4 +1,4 @@
-name: AVM revenue hub checks
+name: AVM SDK 0.6.8 Revenue Hub
 on:
   push:
   pull_request:
@@ -7,25 +7,35 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install pinned Rust
+      - name: Prepare pinned Rust and host dependencies
         run: |
-          rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
-          rustup target add wasm32-unknown-unknown --toolchain 1.93.0
-      - name: Download and verify pinned AVM release
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+          python3 -m venv "$RUNNER_TEMP/avm-venv"
+          "$RUNNER_TEMP/avm-venv/bin/python" -m pip install blake3==1.0.11
+          echo "$RUNNER_TEMP/avm-venv/bin" >> "$GITHUB_PATH"
+          cargo +1.99.1 fetch --locked
+      - name: Download and verify pinned AVM release and optimizer
         run: |
           bash scripts/install_runtime.sh
           bash scripts/install_binaryen.sh
-      - name: Validate contracts and actual local stand journey
-        run: bash scripts/check.sh
+      - name: Verify native, WASM and local stand tests
+        run: |
+          bash scripts/check.sh --sdk "$PWD/.runtime/avm-sdk-linux-x86_64" \
+            --optimizer "$PWD/.runtime/binaryen-version_133/bin/wasm-opt" \
+            --out "$RUNNER_TEMP/revenue-validation"
       - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sdk020-validation-evidence
-          path: evidence/
+          name: sdk068-revenue-hub-validation
+          path: |
+            ${{ runner.temp }}/revenue-validation/*.json
+            ${{ runner.temp }}/revenue-validation/*.log
+            ${{ runner.temp }}/revenue-validation/compact/*.json
+            ${{ runner.temp }}/revenue-validation/compact/*.log

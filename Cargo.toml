@@ -1,11 +1,7 @@
 [workspace]
 members = ["core", "contracts/vault", "contracts/receiver", "contracts/audit", "tests", "vendor/avm-contract-sdk"]
 resolver = "2"
-
-[workspace.package]
-edition = "2021"
-rust-version = "1.86.0"
-license-file = "vendor/SDK-LICENSE.md"
+default-members = ["contracts/vault"]
 
 [profile.release]
 opt-level = "s"
@@ -13,3 +9,11 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.release.package.avm-revenue-vault]
+opt-level = "z"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.86.0"
+license-file = "vendor/SDK-LICENSE.md"

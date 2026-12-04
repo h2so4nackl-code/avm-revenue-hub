@@ -1,10 +1,12 @@
 mod support;
+use avm_contract_sdk::AccountAddress;
 use avm_revenue_core::*;
 use avm_revenue_receiver::*;
 use support::*;
 fn initialized() -> Vec<u8> {
     let mut body = vec![0; 88];
-    put_address(&mut body, 0, address(9));
+    // The audit ledger is named by account id, with a zero DApp id.
+    body[32..64].copy_from_slice(&address(9).account_id);
     body[72..88].copy_from_slice(&10000u128.to_le_bytes());
     initialize::<PayoutReceiver>(&Spec {
         destination: address(2),
@@ -13,18 +15,37 @@ fn initialized() -> Vec<u8> {
         ..Spec::default()
     })
 }
+fn init_spec(destination: AccountAddress, audit_slot: [[u8; 32]; 2]) -> Spec {
+    let mut body = vec![0; 88];
+    body[..32].copy_from_slice(&audit_slot[0]);
+    body[32..64].copy_from_slice(&audit_slot[1]);
+    body[72..88].copy_from_slice(&10000u128.to_le_bytes());
+    Spec { destination, deploy: true, body: envelope(&body), ..Spec::default() }
+}
+#[test]
+fn audit_init_preserves_full_addresses_and_resolves_legacy_addresses() {
+    let init =
+        |s: &Spec| <PayoutReceiver as avm_contract_sdk::Contract>::init(input(&frame(&[], s)));
+    let audit = [[0x22; 32], [0x22; 32]];
+    let state = initialize::<PayoutReceiver>(&init_spec(address(2), audit));
+    assert_eq!((&state[32..64], &state[64..96]), (&audit[0][..], &audit[1][..]));
+    for slot in [[[0; 32], [0; 32]], [[0; 32], address(2).account_id]] {
+        fails(&init(&init_spec(address(2), slot)), E_RECEIVER_ARGS);
+    }
+    // A publication deploy creates a DApp whose id is the receiver's own id;
+    // its audit ledger resolves into that DApp, under the same checks.
+    let first = AccountAddress { dapp_id: [0x44; 32], account_id: [0x44; 32] };
+    let state = initialize::<PayoutReceiver>(&init_spec(first, [[0; 32], [9; 32]]));
+    assert_eq!((&state[32..64], &state[64..96]), (&first.dapp_id[..], &[9; 32][..]));
+    fails(&init(&init_spec(first, [[0; 32], first.account_id])), E_RECEIVER_ARGS);
+}
 fn bound() -> Vec<u8> {
     let s = initialized();
     let mut body = vec![0; 64];
     put_address(&mut body, 0, address(1));
     let out = invoke::<PayoutReceiver>(
         &s,
-        &Spec {
-            destination: address(2),
-            method: ids::BIND,
-            body,
-            ..Spec::default()
-        },
+        &Spec { destination: address(2), method: ids::BIND, body, ..Spec::default() },
     );
     assert_eq!(out.status_code, 0);
     apply(&s, out.state_update.as_ref().unwrap())
@@ -50,11 +71,8 @@ fn authorized_receipt_echoes_body_and_emits_audit_intent() {
     assert_eq!(out.outbound_intents.len(), 1);
     assert_eq!(out.outbound_intents[0].destination, address(9));
     assert_eq!(out.outbound_intents[0].method_id, ids::AUDIT_RECORD);
-    assert_eq!(out.outbound_intents[0].value_main, 0);
-    assert_eq!(
-        received(&apply(&s, out.state_update.as_ref().unwrap())),
-        Ok(500)
-    );
+    assert!(out.outbound_intents[0].extra.is_empty());
+    assert_eq!(received(&apply(&s, out.state_update.as_ref().unwrap())), Ok(500));
 }
 #[test]
 fn unauthorized_source_or_external_sender_cannot_receive() {
@@ -125,12 +143,7 @@ fn deliberate_failure_does_not_change_receipt_counter() {
     let s = bound();
     let out = invoke::<PayoutReceiver>(
         &s,
-        &Spec {
-            destination: address(2),
-            method: ids::REJECT,
-            body: vec![1],
-            ..Spec::default()
-        },
+        &Spec { destination: address(2), method: ids::REJECT, body: vec![1], ..Spec::default() },
     );
     let next = apply(&s, out.state_update.as_ref().unwrap());
     fails(&invoke::<PayoutReceiver>(&next, &payment(1)), E_REJECT);
@@ -160,8 +173,5 @@ fn duplicate_audit_injection_emits_two_intents_but_one_payment_receipt() {
     assert_eq!(out.status_code, 0);
     assert_eq!(out.outbound_intents.len(), 2);
     assert_eq!(out.outbound_intents[0], out.outbound_intents[1]);
-    assert_eq!(
-        received(&apply(&next, out.state_update.as_ref().unwrap())),
-        Ok(500)
-    );
+    assert_eq!(received(&apply(&next, out.state_update.as_ref().unwrap())), Ok(500));
 }

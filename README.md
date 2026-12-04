@@ -1,199 +1,120 @@
 # AVM Revenue Hub
 
-A Rust AVM reference application for sharing recurring revenue: a governed vault,
-bound payout receivers, and an AccountBatch audit ledger. Built as a candidate
-for the `gosh-sh/avm-sdk` example and regression suite. It is a local SDK project,
-not an audited mainnet treasury or a mining/licence integration.
+A fixed-share revenue vault, bound payout receivers and an authenticated
+receipt ledger. The same Rust entrypoints run in native regressions
+and real guest WASM. Governance is 2-of-3 with a timelock; recipients and weights
+are fixed at deployment. Members and governance act through their own keyed
+wallets (the SDK `wallet` example); the vault itself keeps no owner key. This is a local synthetic-funds example, not a production
+wallet or audited financial service.
 
-## SDK 0.2.0 compatibility
+## Principal and fees
 
-Requalified on 16 October 2026 with the published SDK 0.2.0 bundle and its guest SDK
-0.1.1: **80 application + 13 SDK = 93 native tests**, all contract builds and
-lints, and the actual AVM journey/replay passed. [Migration and provenance](docs/SDK-020.md)
-record the exact tools, profile and limitations. [GitHub Actions](https://github.com/h2so4nackl-code/avm-revenue-hub/actions)
-provides the current hosted result. The [state-limit review](docs/STATE-LIMITS.md)
-checks the whole canonical account threshold, first post-init patch, both mode
-rejections and batch limits. Two audit error paths were corrected; financial
-accounting and beneficiary rules are unchanged. The unpublished candidate was
-compared only against its maintainer's documented rules, not executed.
+`PRINCIPAL_CURRENCY_ID = 0` explicitly selects the example principal for new
+ECC-only instances. This does not name a live token, reserve ID 0, identify or
+convert the old unnamed main asset, or support existing-state migration.
+Deposit by sending principal from a wallet: `wallet.send` to
+`hub.vault.deposit` with ECC `0:10007`; a simultaneous positive SHELL donation
+may add `2:10000`. An external never carries value. Other assets are rejected.
+Claims send the stored member's exact principal amount and immutable destination.
 
-## What makes this useful
+SHELL (ECC 2) funds execution separately. The topup method accepts only positive
+SHELL. Success callbacks may return unused FUEL as SHELL; failures must return
+exact pending ECC 0 principal plus optional SHELL. Actual rent, delivery,
+callback and route charges remain runtime-enforced; the reserve precheck does
+not estimate all fees.
 
-- **Fixed ownership:** up to 16 beneficiaries with distinct public keys,
-  destinations, and positive weights totaling 10,000 basis points.
-- **Recurring revenue:** any external signer can deposit principal. Each member's
-  rights accrue from cumulative revenue; splitting a deposit into small payments
-  cannot alter the resulting distribution.
-- **Individual claims:** each beneficiary signs for their own claim, always to
-  the fixed recipient. Different members can have transfers pending concurrently.
-- **Async settlement:** successful receipts mark principal paid. A failure must
-  return the exact principal before the beneficiary can retry.
-- **Bounded state, continued retries:** no 64-attempt history limit. The vault
-  keeps the latest native receipt hash and logical time for each member, checks
-  the new attempt's causal time boundary, and relies on AVM-native queue replay
-  protection and callback authenticity.
-- **2-of-3 governance:** pause, resume, or change the operating SHELL reserve only
-  after distinct votes on the exact proposal and expiration of a timelock.
-  Managers cannot change ownership, redirect claims, or sweep principal.
-- **Batch audit:** trusted receiver reports are authenticated by bound source and
-  monotonically increasing nonce. Repeated semantic receipts do not double count.
-  Updates patch only the affected 32-byte records in a 64 KiB retained payload.
+## Run checks
 
-```mermaid
-flowchart TD
-  G["2 of 3 signers"] --> V["Revenue vault"]
-  D["Revenue deposits"] --> V
-  V -->|"Claims"| R["Payout receivers"]
-  R -->|"Native receipts"| V
-  R -->|"Receipt records"| A["Batch audit ledger"]
-```
-
-## Verified local journey
-
-The included actual AVM stand journey deposits 10,007 local main-value units with
-50% / 30% / 20% ownership. This allocates 5,003 / 3,002 / 2,001 and carries one unit
-of rounding dust. It then rejects a payout, returns principal, successfully
-retries, checks quorum and timelock failures, pauses and resumes, and deposits
-three more units. At total revenue 10,010, the final entitlements are:
-
-| Member | Weight | Actual receiver total | Audit total |
-| --- | --- | --- | --- |
-| 0 | 50% | 5,005 | 5,005 |
-| 1 | 30% | 3,003 | 3,003 |
-| 2 | 20% | 2,002 | 2,002 |
-| Total | 100% | 10,010 | 10,010 |
-
-The test deliberately emits the second member's audit receipt twice as distinct
-outbound intents. Its audit total and count remain 3,003 and one receipt.
-Finally, the queue is empty and replay reproduces account root, registry root,
-accepted-input count, and cumulative execution fees.
-
-These are simulated main-value units. They are not a live NACKL balance. SHELL
-for compute, rent, and delivery is separate from distributed principal.
-
-## Validation
-
-The deliverable contains actual outputs in [`evidence/`](evidence/):
-
-- 80 project regression tests and 13 unmodified vendored SDK tests.
-- Exact 65,535 / 65,536 / 65,537-byte whole-account runtime cases, a balance-driven
-  mode transition, and 10 actual audit WASM/native ABI comparisons.
-- 4,500 generated action steps, a 10,007-fragment deposit equivalence test,
-  full-`u128` arithmetic cases, and 100 failed claims followed by a successful retry.
-- Native and WASM Clippy with `-D warnings`.
-- Reproducible official AVM builds, followed by two independent, byte-identical
-  runs of a pinned Binaryen optimizer.
-- Required guest exports and zero host imports; audit exports `process_batch`.
-- Actual optimized-WASM execution in the pinned AVM local stand.
-- Batch output measurements for 1, 8, 64, and 256 messages.
-
-This is evidence for the tested paths and runtime combination. It is not a
-formal proof or an independent security audit. The public GitHub workflow runs
-these checks on pushes and pull requests. Its current result is available in
-[GitHub Actions](https://github.com/h2so4nackl-code/avm-revenue-hub/actions).
-
-## Batch size measurements
-
-These are deterministic **native output-byte measurements**, not throughput or
-FUEL benchmarks. Event/status bytes are included in canonical output columns.
-
-| Messages | Patched records | Changed state bytes | Canonical patch output | Equivalent full-replace output |
-| --- | --- | --- | --- | --- |
-| 1 | 1 | 32 | 219 | 65,715 |
-| 8 | 3 | 96 | 1,364 | 66,772 |
-| 64 | 3 | 96 | 9,820 | 75,228 |
-| 256 | 3 | 96 | 38,812 | 104,220 |
-
-For one changed record, payload reduction is
-`(1 - 32 / 65,540) × 100 = 99.951%`. That comparison concerns state-update payload,
-not total execution cost. [`batch-probe.csv`](evidence/batch-probe.csv) retains
-the actual measurements.
-
-## Reproduce
-
-Requirements: Linux x86-64-v3, glibc >=2.39 (Windows: WSL2), Rust/Cargo 1.93.0, Python >=3.11, Node >=18, curl and sha256sum.
-The Rust workspace has no crates.io dependencies; the SDK is vendored unchanged.
+Use Rust 1.99.1, rustfmt, Clippy, `wasm32-unknown-unknown` and Python 3 with
+the `blake3` package.
+Contracts have no external Rust dependencies. The guest ABI checks reuse pinned
+Wasmtime 48.0.8 as a host-only test dependency, outside the guest WASM graph.
+Binaryen 133 is a build tool: its existing
+installer verifies a pinned archive checksum. From the repository root:
 
 ```bash
-rustup toolchain install 1.93.0 --profile minimal --component rustfmt --component clippy
-rustup target add wasm32-unknown-unknown --toolchain 1.93.0
+python3 -m pip install blake3==1.0.11
+cargo +1.99.1 fetch --locked
 bash scripts/install_runtime.sh
 bash scripts/install_binaryen.sh
-bash scripts/check.sh
+bash scripts/check.sh \
+  --sdk "$PWD/.runtime/avm-sdk-linux-x86_64" \
+  --optimizer "$PWD/.runtime/binaryen-version_133/bin/wasm-opt" \
+  --out "$(mktemp -d)/revenue-check"
 ```
 
-Binaryen's official archive is approximately 106 MiB compressed; installation
-extracts only `wasm-opt`. Both installers verify pinned publisher SHA-256 values.
+Explicit tools can replace `--sdk` with `--builder`, `--stand` and `--profile`.
+Use writable output outside the source tree. Current guests require the ECC-only
+SDK/runtime ABI; the historical SDK 0.2.0 distribution is incompatible.
 
-With existing verified tools:
+This one entry point checks native formatting/Clippy and all 81 vault/receiver/
+audit regressions, the separate compact audit's 10 differential regressions,
+all guests, official two-build reproducibility, two independent pinned optimizer
+outputs, canonical IDs, exports/zero host imports, and 12 native/WASM ABI vectors.
+It runs actual legacy and compact local-stand journeys, rejected deliveries and
+retry, governance negatives, canonical state-mode boundaries, copied-state restart,
+rent deltas, legacy upgrade rejection and journal replay. Both journeys deploy the
+audit ledger, each receiver and the vault externally as DApp originators.
 
-```bash
-bash scripts/check.sh /absolute/path/to/avm-sdk-linux-x86_64 /absolute/path/to/wasm-opt
-```
+Both journeys require `10010 = 5005 + 3003 + 2002` paid, zero pending/claimable/
+dust, matching audit totals/counts, and an empty queue. Replay must match roots,
+accepted input count and cumulative SHELL fees. The audit is asynchronous;
+failed audit delivery can leave it behind payments, and stale nonces are rejected.
+These are local correctness checks, not production pricing, throughput, network
+or release qualification.
 
-For native tests only:
+## Layout and limits
 
-```bash
-cargo test --workspace --offline
-```
+[The contract specification](docs/SPEC.md) describes amounts, authority, layouts
+and errors. The regular audit retains its 65,540-byte data layout. Under the
+current ECC-only account format, a SHELL-only audit account has
+`39 + 20 + 65540 = 65599` canonical bytes and uses patches after init.
+The [optional compact audit](experiments/compact-audit/README.md) is separate
+code/schema for new installations only. It does not authorize direct migration
+or upgrade of regular audit accounts.
 
-`build.sh` builds using explicit Cargo release-profile environment settings because
-the published builder uses isolated manifests. `optimize.py` retains the original
-`contract.compiler.wasm`, independently optimizes it twice, compares the results,
-and writes the tested deployment artifact to `contract.wasm`. The optimization
-is necessary to fit the pinned stand's canonical deployment-body size limit.
-Always rebuild with `scripts/build.sh`, rather than only invoking Cargo.
+Missing native callbacks leave individual claims pending. There is no timeout
+unlock, sweeping of liabilities, arbitrary withdrawal or recovery service.
+Pausing or selecting an unfunded operating reserve can prevent new claims.
+Callback authenticity relies on AVM-native provenance and canonical queue replay
+protection. The local fixtures deploy each component as the originator of its own DApp, so
+component messages are cross-DApp messages.
 
-## Components
+## Source and license
 
-| Path | Responsibility |
-| --- | --- |
-| `core/` | Checked entitlement math, configuration, state codecs, shared ABI IDs |
-| `contracts/vault/` | Revenue, claims, native receipts, quorum, timelock |
-| `contracts/receiver/` | Bound receipt endpoint and rejection/duplicate test controls |
-| `contracts/audit/` | Authenticated per-member audit in isolated and batch execution |
-| `tests/` | Actual contract entrypoint tests and batch probe |
-| `scripts/` | Pinned setup, reproducible build, optimizer, E2E, artifact verification |
-| `docs/` | Specification, comparison, and suggested SDK integration |
+Imported from [h2so4nackl-code/avm-revenue-hub at 8ecfd240](https://github.com/h2so4nackl-code/avm-revenue-hub/tree/8ecfd240afea03d175978ef2570e632f6376f9db)
+via SDK PR #10 at `232fc3c23f0c45666964e2d4ddabff7073ddb8d3`.
+The original 80+10 regression expectations and financial sums are retained;
+canonical frames, explicit principal and constructor/tool interfaces are adapted.
+The original MIT attribution is in [LICENSE](LICENSE) and [PROVENANCE.json](PROVENANCE.json).
+Historical validation for the original ABI remains on that PR and does not
+qualify these current guests.
 
-The ZIP includes built artifact quadruples (original compiler WASM, optimized
-WASM, ABI, descriptor) under `contracts/*/target/avm`. These generated paths are
-ignored by Git; source and build scripts reproduce them.
+Governance uses elapsed seconds from the first execution, with a zero delay
+allowed and a positive vote window. An expired vote or execution succeeds with
+`hub.expired` and applies no action or vote. Rebuild and redeploy the vault for
+the 4192-byte state schema; no state migration handler is provided.
 
-## Scope and limitations
 
-- One fixed group per vault, 1 to 16 beneficiaries, and exactly three governance
-  signers with a fixed threshold of two. Authorities cannot be rotated here.
-- Components must be in the same DApp. The provided local stand validates that
-  routing view; mainnet, partition splits, and cross-DApp execution are untested.
-- A permanently missing native receipt leaves that member's claim pending.
-  Other members can continue. There is no unsafe timeout reissue or admin sweep.
-- At most `count - 1` units of rounding dust can remain until later revenue
-  makes it distributable. There is no administrative dust withdrawal.
-- Managers can pause new claims/deposits or change the operating reserve. That
-  is an explicit availability power, even though they cannot redirect principal.
-- The audit is an application receipt ledger, not a security audit. Audit delivery
-  is asynchronous; a later audit failure can leave it behind an already paid
-  claim. The demo asserts reconciliation for its tested journey, not universal
-  delivery guarantees. There is no audit recovery service in this example.
-- The receiver is a fixture that retains payout value and posts audit records;
-  it has no wallet withdrawal or native NACKL asset adapter.
-- Fee deposits and unused operating SHELL have no withdrawal entrypoint.
-- Callback source, hash, and creation-LT checks supplement the runtime trust
-  model. Arbitrary forged VM-owned callbacks are outside that model; the runtime
-  must prevent their injection. No cross-runtime assurance is claimed.
-- No real funds, licence, mining endpoint, mainnet deployment, reward decision,
-  or third-party security audit is claimed. Local evidence and hosted CI results
-  are separate records.
+## Standalone SDK 0.6.8 migration
 
-## Provenance and official references
+The runtime is the checksum-pinned [AVM SDK 0.6.8 release][release].
+The reference application is the official Revenue Hub example at
+[`072352ba`][example]. This repository vendors its guest SDK and the
+test-only wallet source so its checks do not require a separate SDK source checkout.
+The included `avm-memory.json` reports preserve the upstream measurements for
+those source bodies; measure again before changing contract code, limits, or workloads.
 
-- SDK source: [gosh-sh/avm-sdk at `0748f4f0767a26da8bc363bcb6b5585539d6970e`](https://github.com/gosh-sh/avm-sdk/tree/0748f4f0767a26da8bc363bcb6b5585539d6970e)
-- Runtime: [avm-dev-06e96ef71006-sdk-0748f4f0767a](https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-06e96ef71006-sdk-0748f4f0767a)
-- Runtime source revision: `06e96ef71006cca020575cbf35e6b82cc82a324e`.
-- Optimizer: [WebAssembly/binaryen version_133](https://github.com/WebAssembly/binaryen/releases/tag/version_133).
-- Guest SDK source matches the published bundle SDK revision. Actual E2E
-  uses the shipped SDK 0.2.0 runtime and profile in a fresh stand.
+Revenue principal is synthetic ECC 0 in the local tests. SHELL (ECC 2) is tracked
+separately for FUEL; do not treat SHELL, NACKL, or eccUSDC as interchangeable.
+For separate DApps, deploy the components and initialize or bind with each
+component's **full** address. These fixtures and their local tests do not establish
+a live Shellnet deployment, funded migration, or mainnet readiness.
 
-See `PROVENANCE.json`, `evidence/runtime-build-manifest.json`, and `SHA256SUMS`.
-MIT licensed, with the upstream SDK license retained.
+The [SDK 0.2.0 branch baseline][baseline] contains the prior layout and tooling.
+Files in [historical evidence](evidence/sdk-0.2.0/) predate the ECC-only port and
+are not results for SDK 0.6.8. Historical checksum paths are relative to that baseline.
+
+[release]: https://github.com/gosh-sh/avm-sdk/releases/tag/avm-dev-11451d4a83c8-sdk-072352bac1c6
+[example]: https://github.com/gosh-sh/avm-sdk/tree/072352bac1c682505625d60ed6b92ce6618db63c/examples/revenue-hub
+[baseline]: https://github.com/h2so4nackl-code/avm-revenue-hub/tree/8ecfd240afea03d175978ef2570e632f6376f9db

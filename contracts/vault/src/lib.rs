@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use avm_contract_sdk::{
-    CallbackIntent, Caller, CanonicalMessage, Contract, EventField, EventValue, MessageInput,
-    MessageOutput, OutboundIntent, StateUpdate,
+    CallbackIntent, Caller, CanonicalMessage, Contract, CurrencyAmount, EventField, EventValue,
+    MessageInput, MessageOutput, OutboundIntent, StateUpdate,
 };
 use avm_revenue_core::{vault::*, *};
 
@@ -17,41 +17,41 @@ impl Contract for RevenueVault {
 }
 
 fn initialize(input: MessageInput<'_>) -> HubResult<MessageOutput> {
-    let config = Config::decode(deploy_data(input.message.body())?)?;
-    let Caller::External(actor) = input.caller else {
-        return Err(E_AUTH);
-    };
-    config.signer(actor)?;
+    // Deploy is permissionless: the configuration, governance wallets included,
+    // is part of init_data and so of the account address.
+    let init_data = input.deploy().map_err(|_| E_ARGS)?.init_data();
+    let config = Config::decode_init(init_data, input.destination.dapp_id)?;
     if !input.state.is_empty()
-        || config.members[..usize::from(config.count)].iter().any(|m| {
-            m.destination == input.destination || m.destination.dapp_id != input.destination.dapp_id
-        })
+        || config.members[..usize::from(config.count)]
+            .iter()
+            .any(|m| m.destination == input.destination)
     {
         return Err(E_ARGS);
     }
     zero_value(&input)?;
-    finish(State::new(config), "hub.created", 255, 0)
+    let mut state = State::new(config);
+    state.origin_time = input.context.block_time;
+    finish(state, "hub.created", 255, 0)
 }
 
 fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
     let mut s = State::decode(input.state)?;
+    let elapsed = u64::from(input.context.block_time.saturating_sub(s.origin_time));
     if input.message.is_callback() {
         return callback(input, s);
     }
-    let Caller::External(actor) = input.caller else {
-        return Err(E_AUTH);
-    };
+    // Members and governance act from their wallets; value arrives only on
+    // internal messages. Deposits, top-ups, status and execution accept any caller.
     let method = input.message.method_id();
     let body = input.message.body();
+    // A contract reaches the callback handler only by a native callback.
+    if method == ids::CALLBACK && matches!(input.caller, Caller::Internal(_)) {
+        return Err(E_AUTH);
+    }
     if method == ids::TOPUP {
         no_body(body)?;
-        if input.message.value_main() != 0
-            || input.message.extra().is_empty()
-            || input
-                .message
-                .extra()
-                .iter()
-                .any(|c| c.currency_id != 2 || c.amount == 0)
+        if input.message.extra().is_empty()
+            || input.message.extra().iter().any(|c| c.currency_id != 2 || c.amount == 0)
         {
             return Err(E_VALUE);
         }
@@ -62,22 +62,16 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         if s.paused {
             return Err(E_PAUSED);
         }
-        if input
-            .message
-            .extra()
-            .iter()
-            .any(|c| c.currency_id != 2 || c.amount == 0)
-        {
+        if input.message.extra().iter().any(|c| {
+            !matches!(c.currency_id, PRINCIPAL_CURRENCY_ID | SHELL_CURRENCY_ID) || c.amount == 0
+        }) {
             return Err(E_VALUE);
         }
-        let amount = input.message.value_main();
+        let amount = principal(input.message.extra());
         if amount == 0 {
             return Err(E_VALUE);
         }
-        if s.held()?
-            .checked_add(amount)
-            .is_none_or(|v| v > input.balance_main)
-        {
+        if s.held()?.checked_add(amount).is_none_or(|v| v > principal(input.extra)) {
             return Err(E_BALANCE);
         }
         s.deposit(amount)?;
@@ -95,7 +89,7 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             }
             let i = usize::from(body[0]);
             let member = s.config.members[i];
-            if actor != member.key {
+            if input.caller != Caller::Internal(member.wallet) {
                 return Err(E_AUTH);
             }
             if s.paused {
@@ -108,11 +102,8 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             if amount == 0 {
                 return Err(E_EMPTY);
             }
-            if input.balance_main < s.held()?
-                || !input
-                    .extra
-                    .iter()
-                    .any(|c| c.currency_id == 2 && c.amount >= s.fuel_limit)
+            if principal(input.extra) < s.held()?
+                || !input.extra.iter().any(|c| c.currency_id == 2 && c.amount >= s.fuel_limit)
             {
                 return Err(E_BALANCE);
             }
@@ -128,50 +119,40 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             out.outbound_intents.push(OutboundIntent {
                 input_index: 0,
                 destination: member.destination,
-                value_main: amount,
                 fuel_fee_shells: fuel,
-                extra: vec![],
+                extra: vec![CurrencyAmount { currency_id: PRINCIPAL_CURRENCY_ID, amount }],
                 method_id: ids::RECEIVE,
                 body: payment_body(i as u8, nonce, amount),
             });
-            out.callback_intents.push(CallbackIntent {
-                outbound_index: 0,
-                handler_method_id: ids::CALLBACK,
-            });
+            out.callback_intents
+                .push(CallbackIntent { outbound_index: 0, handler_method_id: ids::CALLBACK });
             Ok(out)
         }
         ids::PROPOSE => {
-            let signer = s.config.signer(actor)?;
+            let signer = s.config.signer(input.caller)?;
             let (nonce, action, value) = Proposal::decode_body(body)?;
-            if s.proposal.nonce != 0 && input.context.block_time < s.proposal.expires {
+            if s.proposal.nonce != 0 && elapsed < s.proposal.expires {
                 return Err(E_GOVERNANCE);
             }
             if nonce != s.proposal_nonce.checked_add(1).ok_or(E_OVERFLOW)? {
                 return Err(E_GOVERNANCE);
             }
-            let created = input.context.block_time;
-            let ready = created.checked_add(s.config.delay).ok_or(E_OVERFLOW)?;
-            let expires = ready.checked_add(s.config.vote_window).ok_or(E_OVERFLOW)?;
-            s.proposal = Proposal {
-                nonce,
-                action,
-                votes: 1 << signer,
-                value,
-                created,
-                ready,
-                expires,
-            };
+            let created = elapsed;
+            let ready = created.checked_add(u64::from(s.config.delay)).ok_or(E_OVERFLOW)?;
+            let expires = ready.checked_add(u64::from(s.config.vote_window)).ok_or(E_OVERFLOW)?;
+            s.proposal =
+                Proposal { nonce, action, votes: 1 << signer, value, created, ready, expires };
             s.proposal_nonce = nonce;
             finish(s, "hub.proposed", 255, value)
         }
         ids::VOTE => {
-            let signer = s.config.signer(actor)?;
+            let signer = s.config.signer(input.caller)?;
             Proposal::decode_body(body)?;
             if s.proposal.nonce == 0 || body != s.proposal.body() {
                 return Err(E_GOVERNANCE);
             }
-            if input.context.block_time >= s.proposal.expires {
-                return Err(E_EXPIRED);
+            if elapsed >= s.proposal.expires {
+                return finish(s, "hub.expired", 255, snapshot_value(body)?);
             }
             let bit = 1 << signer;
             if s.proposal.votes & bit != 0 {
@@ -188,13 +169,13 @@ fn process(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             if p.nonce == 0 || u64_at(body, 0)? != p.nonce {
                 return Err(E_GOVERNANCE);
             }
-            if input.context.block_time >= p.expires {
-                return Err(E_EXPIRED);
+            if elapsed >= p.expires {
+                return finish(s, "hub.expired", 255, p.value);
             }
             if p.votes.count_ones() < 2 {
                 return Err(E_QUORUM);
             }
-            if input.context.block_time < p.ready {
+            if elapsed < p.ready {
                 return Err(E_TIMELOCK);
             }
             match p.action {
@@ -234,19 +215,24 @@ fn callback(input: MessageInput<'_>, mut s: State) -> HubResult<MessageOutput> {
         || message.created_lt <= m.after_lt
         || message.created_lt <= m.last_callback_lt
         || message.has_callback_request()
-        || message.extra.iter().any(|c| c.currency_id != 2)
+        || message
+            .extra
+            .iter()
+            .any(|c| !matches!(c.currency_id, PRINCIPAL_CURRENCY_ID | SHELL_CURRENCY_ID))
     {
         return Err(E_CALLBACK);
     }
     let success = h.status_code == 0;
     if success {
-        if message.value_main != 0 || message.body != payment_body(i as u8, m.nonce, m.pending) {
+        if message.extra.iter().any(|c| c.currency_id != SHELL_CURRENCY_ID)
+            || message.body != payment_body(i as u8, m.nonce, m.pending)
+        {
             return Err(E_CALLBACK);
         }
         s.members[i].paid = m.paid.checked_add(m.pending).ok_or(E_OVERFLOW)?;
         s.paid = s.paid.checked_add(m.pending).ok_or(E_OVERFLOW)?;
     } else {
-        if message.value_main != m.pending || !message.body.is_empty() {
+        if principal(message.extra) != m.pending || !message.body.is_empty() {
             return Err(E_CALLBACK);
         }
         s.members[i].claimable = m.claimable.checked_add(m.pending).ok_or(E_OVERFLOW)?;
@@ -256,20 +242,11 @@ fn callback(input: MessageInput<'_>, mut s: State) -> HubResult<MessageOutput> {
     s.members[i].after_lt = 0;
     s.members[i].last_callback_lt = message.created_lt;
     s.members[i].last_callback_hash = h.cause_msg_hash;
-    finish(
-        s,
-        if success {
-            "hub.claim_settled"
-        } else {
-            "hub.claim_failed"
-        },
-        i as u8,
-        m.pending,
-    )
+    finish(s, if success { "hub.claim_settled" } else { "hub.claim_failed" }, i as u8, m.pending)
 }
 
 fn zero_value(input: &MessageInput<'_>) -> HubResult<()> {
-    if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+    if !input.message.extra().is_empty() {
         Err(E_VALUE)
     } else {
         Ok(())
@@ -279,46 +256,16 @@ fn zero_value(input: &MessageInput<'_>) -> HubResult<()> {
 fn finish(s: State, name: &str, index: u8, amount: u128) -> HubResult<MessageOutput> {
     s.validate()?;
     let fields = vec![
-        EventField {
-            name: "amount".into(),
-            value: EventValue::U128(amount),
-        },
-        EventField {
-            name: "dust".into(),
-            value: EventValue::U128(s.dust()?),
-        },
-        EventField {
-            name: "held".into(),
-            value: EventValue::U128(s.held()?),
-        },
-        EventField {
-            name: "member".into(),
-            value: EventValue::U64(u64::from(index)),
-        },
-        EventField {
-            name: "nonce".into(),
-            value: EventValue::U64(s.claim_nonce),
-        },
-        EventField {
-            name: "paid".into(),
-            value: EventValue::U128(s.paid),
-        },
-        EventField {
-            name: "paused".into(),
-            value: EventValue::U64(u64::from(s.paused)),
-        },
-        EventField {
-            name: "pending".into(),
-            value: EventValue::U128(s.pending()?),
-        },
-        EventField {
-            name: "proposal".into(),
-            value: EventValue::U64(s.proposal_nonce),
-        },
-        EventField {
-            name: "received".into(),
-            value: EventValue::U128(s.received),
-        },
+        EventField { name: "amount".into(), value: EventValue::U128(amount) },
+        EventField { name: "dust".into(), value: EventValue::U128(s.dust()?) },
+        EventField { name: "held".into(), value: EventValue::U128(s.held()?) },
+        EventField { name: "member".into(), value: EventValue::U64(u64::from(index)) },
+        EventField { name: "nonce".into(), value: EventValue::U64(s.claim_nonce) },
+        EventField { name: "paid".into(), value: EventValue::U128(s.paid) },
+        EventField { name: "paused".into(), value: EventValue::U64(u64::from(s.paused)) },
+        EventField { name: "pending".into(), value: EventValue::U128(s.pending()?) },
+        EventField { name: "proposal".into(), value: EventValue::U64(s.proposal_nonce) },
+        EventField { name: "received".into(), value: EventValue::U128(s.received) },
     ];
     let mut out = MessageOutput::success(StateUpdate::FullReplace(s.encode()));
     out.event_intents.push(event(0, name, fields)?);
@@ -326,4 +273,4 @@ fn finish(s: State, name: &str, index: u8, amount: u128) -> HubResult<MessageOut
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_message_contract!(RevenueVault, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(RevenueVault);
