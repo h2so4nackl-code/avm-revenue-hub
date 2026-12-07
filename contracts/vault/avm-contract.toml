@@ -676,7 +676,7 @@ name = "received"
 [[abi.errors]]
 status_code = 3000
 name = "invalid_args"
-message = "invalid args"
+message = "The arguments do not match the Vault request schema."
 
 [[abi.errors]]
 status_code = 3001
