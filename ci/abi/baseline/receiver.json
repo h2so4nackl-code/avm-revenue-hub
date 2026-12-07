@@ -1,0 +1,147 @@
+{
+  "abi_hash": "64f7f3b330f52974c5725a2e371ccb5a67bb4f7c3b8d9cf9da5082d1dec81b4a",
+  "errors": [
+    {
+      "message": "unauthorized",
+      "name": "unauthorized",
+      "status_code": 3100
+    },
+    {
+      "message": "invalid receipt",
+      "name": "invalid_receipt",
+      "status_code": 3101
+    },
+    {
+      "message": "delivery rejected",
+      "name": "delivery_rejected",
+      "status_code": 3102
+    }
+  ],
+  "events": [],
+  "init_input_type_id": 0,
+  "methods": [
+    {
+      "input_fixed_size": 1,
+      "input_type_id": 3,
+      "method_id": "0x076bed1648d4c62c",
+      "name": "hub.receiver.duplicate_audit",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 1,
+      "input_type_id": 3,
+      "method_id": "0x091b2381980265d8",
+      "name": "hub.receiver.reject",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 25,
+      "input_type_id": 4,
+      "method_id": "0x59c85fd6f329115f",
+      "name": "hub.receiver.receive",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 88,
+      "input_type_id": 2,
+      "method_id": "0x8239475674a5ee39",
+      "name": "hub.receiver.deploy",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 64,
+      "input_type_id": 6,
+      "method_id": "0xcd447c5e444b1261",
+      "name": "hub.receiver.bind",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": null,
+      "input_type_id": 0,
+      "method_id": "0xd94c3508ba861312",
+      "name": "hub.receiver.status",
+      "output_type_id": 0
+    }
+  ],
+  "state_root_type_id": 1,
+  "state_schema_id": "f809350910a667650f289d075e6989a5dfef9c642aa958f589375e057252ba32",
+  "types": [
+    {
+      "body": {
+        "len": 224
+      },
+      "fixed_size": 224,
+      "kind": "fixed_bytes",
+      "name": "state",
+      "type_id": 1
+    },
+    {
+      "body": {
+        "len": 88
+      },
+      "fixed_size": 88,
+      "kind": "fixed_bytes",
+      "name": "config",
+      "type_id": 2
+    },
+    {
+      "body": {
+        "len": 1
+      },
+      "fixed_size": 1,
+      "kind": "fixed_bytes",
+      "name": "index",
+      "type_id": 3
+    },
+    {
+      "body": {
+        "len": 25
+      },
+      "fixed_size": 25,
+      "kind": "fixed_bytes",
+      "name": "payload",
+      "type_id": 4
+    },
+    {
+      "body": {
+        "len": 8
+      },
+      "fixed_size": 8,
+      "kind": "fixed_bytes",
+      "name": "nonce",
+      "type_id": 5
+    },
+    {
+      "body": {
+        "len": 64
+      },
+      "fixed_size": 64,
+      "kind": "fixed_bytes",
+      "name": "address",
+      "type_id": 6
+    },
+    {
+      "body": {
+        "len": 65
+      },
+      "fixed_size": 65,
+      "kind": "fixed_bytes",
+      "name": "index_address",
+      "type_id": 7
+    },
+    {
+      "body": {},
+      "fixed_size": 16,
+      "kind": "u128",
+      "name": "amount",
+      "type_id": 8
+    },
+    {
+      "body": {},
+      "fixed_size": 8,
+      "kind": "u64",
+      "name": "counter",
+      "type_id": 9
+    }
+  ]
+}

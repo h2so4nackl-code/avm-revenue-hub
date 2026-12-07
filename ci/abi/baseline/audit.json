@@ -1,0 +1,168 @@
+{
+  "abi_hash": "b5f410e9b51a627bd10a8cc2f3d4b8b7444353d4e403fc5b2c022f712260d48b",
+  "errors": [
+    {
+      "message": "invalid args",
+      "name": "invalid_args",
+      "status_code": 3200
+    },
+    {
+      "message": "unauthorized",
+      "name": "unauthorized",
+      "status_code": 3201
+    },
+    {
+      "message": "receipt replay",
+      "name": "receipt_replay",
+      "status_code": 3202
+    },
+    {
+      "message": "overflow",
+      "name": "overflow",
+      "status_code": 3203
+    }
+  ],
+  "events": [
+    {
+      "event_id": "0x60e231e6813a96aa",
+      "fields": [
+        {
+          "field_id": 1,
+          "name": "amount",
+          "type_id": 8
+        },
+        {
+          "field_id": 2,
+          "name": "member",
+          "type_id": 9
+        },
+        {
+          "field_id": 3,
+          "name": "nonce",
+          "type_id": 9
+        },
+        {
+          "field_id": 4,
+          "name": "receipts",
+          "type_id": 9
+        },
+        {
+          "field_id": 5,
+          "name": "total",
+          "type_id": 8
+        }
+      ],
+      "name": "hub.audited"
+    }
+  ],
+  "init_input_type_id": 0,
+  "methods": [
+    {
+      "input_fixed_size": 1,
+      "input_type_id": 3,
+      "method_id": "0x17181a173ddc632a",
+      "name": "hub.audit.deploy",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": null,
+      "input_type_id": 0,
+      "method_id": "0x4838e7c764485c02",
+      "name": "hub.audit.status",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 65,
+      "input_type_id": 7,
+      "method_id": "0x52a0891f16d93693",
+      "name": "hub.audit.bind",
+      "output_type_id": 0
+    },
+    {
+      "input_fixed_size": 25,
+      "input_type_id": 4,
+      "method_id": "0x9174e9df045baa84",
+      "name": "hub.audit.record",
+      "output_type_id": 0
+    }
+  ],
+  "state_root_type_id": 1,
+  "state_schema_id": "abc99b4f8247c763046e73dde1b6095cf9c578641b74bfab7ce53b68d30d94d1",
+  "types": [
+    {
+      "body": {},
+      "fixed_size": null,
+      "kind": "bytes",
+      "name": "state",
+      "type_id": 1
+    },
+    {
+      "body": {
+        "len": 1
+      },
+      "fixed_size": 1,
+      "kind": "fixed_bytes",
+      "name": "config",
+      "type_id": 2
+    },
+    {
+      "body": {
+        "len": 1
+      },
+      "fixed_size": 1,
+      "kind": "fixed_bytes",
+      "name": "index",
+      "type_id": 3
+    },
+    {
+      "body": {
+        "len": 25
+      },
+      "fixed_size": 25,
+      "kind": "fixed_bytes",
+      "name": "payload",
+      "type_id": 4
+    },
+    {
+      "body": {
+        "len": 8
+      },
+      "fixed_size": 8,
+      "kind": "fixed_bytes",
+      "name": "nonce",
+      "type_id": 5
+    },
+    {
+      "body": {
+        "len": 64
+      },
+      "fixed_size": 64,
+      "kind": "fixed_bytes",
+      "name": "address",
+      "type_id": 6
+    },
+    {
+      "body": {
+        "len": 65
+      },
+      "fixed_size": 65,
+      "kind": "fixed_bytes",
+      "name": "index_address",
+      "type_id": 7
+    },
+    {
+      "body": {},
+      "fixed_size": 16,
+      "kind": "u128",
+      "name": "amount",
+      "type_id": 8
+    },
+    {
+      "body": {},
+      "fixed_size": 8,
+      "kind": "u64",
+      "name": "counter",
+      "type_id": 9
+    }
+  ]
+}
