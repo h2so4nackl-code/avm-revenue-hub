@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 use avm_contract_sdk::{
-    AccountAddress, BatchContract, BatchInput, BatchOutput, Caller, CanonicalMessage, Contract,
-    EventField, EventValue, MessageInput, MessageOutput, StateOutputMode, StatePatch, StateUpdate,
+    AccountAddress, Caller, CanonicalMessage, Contract, EventField, EventValue, MessageInput,
+    MessageOutput, StateOutputMode, StatePatch, StateUpdate,
 };
 use avm_revenue_core::*;
 
@@ -18,7 +18,6 @@ pub const E_AUDIT_ARGS: u32 = 3200;
 pub const E_AUDIT_AUTH: u32 = 3201;
 pub const E_AUDIT_REPLAY: u32 = 3202;
 pub const E_AUDIT_OVERFLOW: u32 = 3203;
-pub const MAX_BATCH: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Record {
@@ -31,11 +30,7 @@ impl Record {
         if b.len() != RECORD_BYTES {
             return Err(E_AUDIT_ARGS);
         }
-        Ok(Self {
-            last_nonce: u64_at(b, 0)?,
-            total: u128_at(b, 8)?,
-            count: u64_at(b, 24)?,
-        })
+        Ok(Self { last_nonce: u64_at(b, 0)?, total: u128_at(b, 8)?, count: u64_at(b, 24)? })
     }
     pub fn encode(self) -> Vec<u8> {
         let mut b = self.last_nonce.to_le_bytes().to_vec();
@@ -55,16 +50,17 @@ impl Contract for AuditLedger {
     }
 }
 fn initialize(input: MessageInput<'_>) -> HubResult<MessageOutput> {
-    let Caller::External(owner) = input.caller else {
+    // The owner key sits at owner_key_offset 8: the deploy owner_id.
+    let owner = input.deploy().map_err(|_| E_ARGS)?.owner_id();
+    if owner == [0; 32] {
         return Err(E_AUDIT_AUTH);
-    };
-    let init = deploy_data(input.message.body())?;
+    }
+    let init = input.deploy().map_err(|_| E_ARGS)?.init_data();
     if input.required_state_output_mode != StateOutputMode::FullReplace
         || init.len() != 1
         || init[0] == 0
         || init[0] > 16
         || !input.state.is_empty()
-        || input.message.value_main() != 0
         || !input.message.extra().is_empty()
     {
         return Err(E_AUDIT_ARGS);
@@ -146,26 +142,11 @@ fn audit_event(
         input_index,
         "hub.audited",
         vec![
-            EventField {
-                name: "amount".into(),
-                value: EventValue::U128(amount),
-            },
-            EventField {
-                name: "member".into(),
-                value: EventValue::U64(index as u64),
-            },
-            EventField {
-                name: "nonce".into(),
-                value: EventValue::U64(nonce),
-            },
-            EventField {
-                name: "receipts".into(),
-                value: EventValue::U64(r.count),
-            },
-            EventField {
-                name: "total".into(),
-                value: EventValue::U128(r.total),
-            },
+            EventField { name: "amount".into(), value: EventValue::U128(amount) },
+            EventField { name: "member".into(), value: EventValue::U64(index as u64) },
+            EventField { name: "nonce".into(), value: EventValue::U64(nonce) },
+            EventField { name: "receipts".into(), value: EventValue::U64(r.count) },
+            EventField { name: "total".into(), value: EventValue::U128(r.total) },
         ],
     )
 }
@@ -185,7 +166,6 @@ fn accepted(
         || m.is_deploy()
         || m.has_callback_request()
         || m.event_reads.is_some()
-        || m.value_main != 0
         || !m.extra.is_empty()
     {
         return Err(E_AUDIT_ARGS);
@@ -215,7 +195,7 @@ fn isolated(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             return Err(E_AUDIT_AUTH);
         };
         no_body(input.message.body())?;
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(E_AUDIT_ARGS);
         }
         return Ok(MessageOutput::success(replacement(
@@ -229,17 +209,12 @@ fn isolated(input: MessageInput<'_>) -> HubResult<MessageOutput> {
             return Err(E_AUDIT_AUTH);
         }
         let body = input.message.body();
-        if body.len() != 65
-            || usize::from(body[0]) >= count
-            || input.message.value_main() != 0
-            || !input.message.extra().is_empty()
-        {
+        if body.len() != 65 || usize::from(body[0]) >= count || !input.message.extra().is_empty() {
             return Err(E_AUDIT_ARGS);
         }
         let index = usize::from(body[0]);
         let source = address_at(body, 1)?;
         if !nonzero_address(source)
-            || source.dapp_id != input.destination.dapp_id
             || source == input.destination
             || address_at(input.state, HEADER_BYTES + index * 64)? != zero_address()
         {
@@ -275,81 +250,12 @@ fn isolated(input: MessageInput<'_>) -> HubResult<MessageOutput> {
         input.required_state_output_mode,
         vec![patch(input.state, index, r)],
     ));
-    out.event_intents
-        .push(audit_event(0, index, nonce, amount, r)?);
+    out.event_intents.push(audit_event(0, index, nonce, amount, r)?);
     Ok(out)
 }
 
-impl BatchContract for AuditLedger {
-    fn process_batch(input: BatchInput<'_>) -> BatchOutput {
-        let failure = |code| BatchOutput {
-            // Even a rejected batch must satisfy the guest ABI's mode check.
-            // Return no ledger changes, effects, or successful message statuses.
-            state_update: replacement(input.state, input.required_state_output_mode, vec![]),
-            status_codes: vec![code; input.message_count() as usize],
-            outbound_intents: vec![],
-            event_intents: vec![],
-        };
-        let Ok(count) = validate(input.state) else {
-            return failure(E_AUDIT_ARGS);
-        };
-        if input.message_count() as usize > MAX_BATCH {
-            return failure(E_AUDIT_ARGS);
-        }
-        let mut records = [Record::default(); MAX_MEMBERS];
-        for (i, r) in records[..count].iter_mut().enumerate() {
-            let Ok(value) = record(input.state, i) else {
-                return failure(E_AUDIT_ARGS);
-            };
-            *r = value;
-        }
-        let mut touched = [false; MAX_MEMBERS];
-        let mut statuses = Vec::new();
-        let mut events = Vec::new();
-        for (input_index, message) in input.messages().enumerate() {
-            let result = match message {
-                Ok(CanonicalMessage::Internal(m)) if m.destination == input.destination => {
-                    accepted(
-                        input.state,
-                        count,
-                        m.source,
-                        CanonicalMessage::Internal(m),
-                        &mut records,
-                    )
-                }
-                _ => Err(E_AUDIT_AUTH),
-            };
-            match result {
-                Ok((index, nonce, amount, r)) => {
-                    match audit_event(input_index as u32, index, nonce, amount, r) {
-                        Ok(e) => {
-                            touched[index] = true;
-                            statuses.push(0);
-                            events.push(e);
-                        }
-                        Err(code) => return failure(code),
-                    }
-                }
-                Err(code) => statuses.push(code),
-            }
-        }
-        let patches = touched
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| **v)
-            .map(|(i, _)| patch(input.state, i, records[i]))
-            .collect();
-        BatchOutput {
-            state_update: replacement(input.state, input.required_state_output_mode, patches),
-            status_codes: statuses,
-            outbound_intents: vec![],
-            event_intents: events,
-        }
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_batch_contract!(AuditLedger, arena_bytes = 524_288);
+avm_contract_sdk::export_message_contract!(AuditLedger);
 
 /// Offline conversion only: no on-chain migration entrypoint or authority is supplied.
 /// Rejects unknown/noncanonical bytes rather than silently discarding them.

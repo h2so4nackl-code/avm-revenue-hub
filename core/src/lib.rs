@@ -1,10 +1,19 @@
 #![forbid(unsafe_code)]
 
-use avm_contract_sdk::{encode_event_fields, AccountAddress, EventField, EventIntent, EventKind};
+use avm_contract_sdk::{
+    encode_event_fields, AccountAddress, Caller, CurrencyAmounts, EventField, EventIntent,
+    EventKind,
+};
 pub mod ids;
 pub mod vault;
 
 pub type HubResult<T> = Result<T, u32>;
+/// Synthetic principal selected for this example, not a conversion of old main.
+pub const PRINCIPAL_CURRENCY_ID: u32 = 0;
+pub const SHELL_CURRENCY_ID: u32 = 2;
+pub fn principal(extra: CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_CURRENCY_ID).map_or(0, |c| c.amount)
+}
 pub const MAX_MEMBERS: usize = 16;
 pub const DENOMINATOR: u128 = 10_000;
 pub const E_ARGS: u32 = 3000;
@@ -20,14 +29,11 @@ pub const E_BALANCE: u32 = 3009;
 pub const E_GOVERNANCE: u32 = 3010;
 pub const E_DUPLICATE_VOTE: u32 = 3011;
 pub const E_TIMELOCK: u32 = 3012;
-pub const E_EXPIRED: u32 = 3013;
 pub const E_QUORUM: u32 = 3014;
 
 pub fn array<const N: usize>(b: &[u8], offset: usize) -> HubResult<[u8; N]> {
     let end = offset.checked_add(N).ok_or(E_ARGS)?;
-    b.get(offset..end)
-        .and_then(|v| v.try_into().ok())
-        .ok_or(E_ARGS)
+    b.get(offset..end).and_then(|v| v.try_into().ok()).ok_or(E_ARGS)
 }
 pub fn u128_at(b: &[u8], o: usize) -> HubResult<u128> {
     array(b, o).map(u128::from_le_bytes)
@@ -39,10 +45,7 @@ pub fn u32_at(b: &[u8], o: usize) -> HubResult<u32> {
     array(b, o).map(u32::from_le_bytes)
 }
 pub fn address_at(b: &[u8], o: usize) -> HubResult<AccountAddress> {
-    Ok(AccountAddress {
-        dapp_id: array(b, o)?,
-        account_id: array(b, o + 32)?,
-    })
+    Ok(AccountAddress { dapp_id: array(b, o)?, account_id: array(b, o + 32)? })
 }
 pub fn put_address(b: &mut [u8], o: usize, a: AccountAddress) {
     b[o..o + 32].copy_from_slice(&a.dapp_id);
@@ -52,10 +55,7 @@ pub fn nonzero_address(a: AccountAddress) -> bool {
     a.dapp_id != [0; 32] && a.account_id != [0; 32]
 }
 pub fn zero_address() -> AccountAddress {
-    AccountAddress {
-        dapp_id: [0; 32],
-        account_id: [0; 32],
-    }
+    AccountAddress { dapp_id: [0; 32], account_id: [0; 32] }
 }
 pub fn no_body(b: &[u8]) -> HubResult<()> {
     if b.is_empty() {
@@ -95,31 +95,10 @@ pub fn read_payment(b: &[u8]) -> HubResult<(usize, u64, u128)> {
     Ok((usize::from(b[0]), nonce, amount))
 }
 
-/// Bounded extractor for the ACDP v1 envelope admitted by the pinned AVM runtime.
-pub fn deploy_data(b: &[u8]) -> HubResult<&[u8]> {
-    if b.len() < 288 || &b[..4] != b"ACDP" || b[6..8] != [0; 2] || b[284..288] != [0; 4] {
-        return Err(E_ARGS);
-    }
-    let name = usize::from(u16::from_le_bytes(array(b, 264)?));
-    let salt = usize::from(u16::from_le_bytes(array(b, 266)?));
-    let start = 288usize
-        .checked_add(name)
-        .and_then(|v| v.checked_add(salt))
-        .ok_or(E_ARGS)?;
-    let mut end = start;
-    for o in [268, 272, 276, 280] {
-        end = end.checked_add(u32_at(b, o)? as usize).ok_or(E_ARGS)?;
-    }
-    if end != b.len() {
-        return Err(E_ARGS);
-    }
-    b.get(start..start.checked_add(u32_at(b, 268)? as usize).ok_or(E_ARGS)?)
-        .ok_or(E_ARGS)
-}
-
 pub fn event(input_index: u32, name: &str, mut fields: Vec<EventField>) -> HubResult<EventIntent> {
     fields.sort_by(|a, b| a.name.cmp(&b.name));
     let class = match name {
+        "hub.expired" => ids::EVENT_EXPIRED,
         "hub.created" => ids::EVENT_CREATED,
         "hub.deposited" => ids::EVENT_DEPOSITED,
         "hub.claim_pending" => ids::EVENT_CLAIM_PENDING,

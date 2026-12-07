@@ -1,0 +1,24 @@
+{
+  "builder_sha256": "1c3e5d43ca3bf636fa18ac29d2111950ed7fd1806ba7269599ff1ad48294cb43",
+  "contracts": {
+    "audit": {
+      "abi_hash": "b5f410e9b51a627bd10a8cc2f3d4b8b7444353d4e403fc5b2c022f712260d48b",
+      "acab_sha256": "97a2c23f225da59eb76c3aedc781d610745e85b5f8e45cfe960e914dfbc8e6ed",
+      "json_sha256": "1db5fe0481b1c31c6c6075e160906e937ecf385c49692ba7f720fd8190b217e7"
+    },
+    "receiver": {
+      "abi_hash": "64f7f3b330f52974c5725a2e371ccb5a67bb4f7c3b8d9cf9da5082d1dec81b4a",
+      "acab_sha256": "e0502b21192aa653ec920eb92641d3b413873e6987a0082de8d600a9fb49977b",
+      "json_sha256": "561b3ca9abce7d0a6471864be3947caa2f6ab06eb9e78f076e271f99bbab0e9d"
+    },
+    "vault": {
+      "abi_hash": "166200c9567c90eb1893cc0a9747df6dc5c3517fa28767cfb5824df5434e4791",
+      "acab_sha256": "723542bfb1cb03c60caaf7c222722ff82683b661ae2f21ed5b4f1fc9e7f07fd1",
+      "json_sha256": "cce1ca16fce6f0926d871c0e2105e94ebcedae4c876c63f91242b24ce8513800"
+    }
+  },
+  "sdk": "0.6.8",
+  "source_artifact_id": 15888470245,
+  "source_ci_run": 47419948766,
+  "source_commit": "381307d73cb83d7586c11563199ba57f2cbbd573"
+}

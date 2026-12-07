@@ -3,24 +3,25 @@
 use avm_contract_sdk::{
     Contract, MessageInput, MessageOutput, StateOutputMode, StatePatch, StateUpdate,
 };
-use avm_revenue_core::deploy_data;
 struct Boundary;
 impl Contract for Boundary {
     fn init(input: MessageInput<'_>) -> MessageOutput {
-        let Ok(data) = deploy_data(input.message.body()) else {
+        let Ok(deploy) = input.deploy() else {
             return MessageOutput::failure(3900);
         };
-        let Ok(bytes) = <[u8; 4]>::try_from(data) else {
+        let Ok(bytes) = <[u8; 4]>::try_from(deploy.init_data()) else {
             return MessageOutput::failure(3900);
         };
         let len = u32::from_le_bytes(bytes) as usize;
         if input.required_state_output_mode != StateOutputMode::FullReplace
-            || !(5..=70_000).contains(&len)
+            || !(40..=70_000).contains(&len)
         {
             return MessageOutput::failure(3900);
         }
         let mut state = vec![0; len];
         state[..4].copy_from_slice(&((len - 4) as u32).to_le_bytes());
+        // The owner key, at owner_key_offset 8, is the deploy owner_id.
+        state[8..40].copy_from_slice(&deploy.owner_id());
         MessageOutput::success(StateUpdate::FullReplace(state))
     }
     fn process_message(input: MessageInput<'_>) -> MessageOutput {
@@ -48,4 +49,4 @@ impl Contract for Boundary {
         MessageOutput::success(update)
     }
 }
-avm_contract_sdk::export_message_contract!(Boundary, arena_bytes = 524_288);
+avm_contract_sdk::export_message_contract!(Boundary);

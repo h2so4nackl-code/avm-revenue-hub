@@ -10,22 +10,23 @@ pub const SIGNERS: [[u8; 32]; 3] = [[0x51; 32], [0x52; 32], [0x53; 32]];
 pub const MEMBER_KEYS: [[u8; 32]; 3] = [[0x61; 32], [0x62; 32], [0x63; 32]];
 pub const STRANGER: [u8; 32] = [0x71; 32];
 pub fn address(id: u8) -> AccountAddress {
-    AccountAddress {
-        dapp_id: [0x11; 32],
-        account_id: [id; 32],
-    }
+    AccountAddress { dapp_id: [0x11; 32], account_id: [id; 32] }
+}
+/// The keyed wallet of `key`: members and governance act from their wallets.
+pub fn wallet(key: [u8; 32]) -> AccountAddress {
+    AccountAddress { dapp_id: [0x11; 32], account_id: key }
 }
 pub fn config() -> Config {
     let mut members = [Member::default(); MAX_MEMBERS];
     for i in 0..3 {
         members[i] = Member {
-            key: MEMBER_KEYS[i],
+            wallet: wallet(MEMBER_KEYS[i]),
             destination: address(2 + i as u8),
             weight: [5000, 3000, 2000][i],
         };
     }
     Config {
-        signers: SIGNERS,
+        signers: SIGNERS.map(wallet),
         delay: 10,
         vote_window: 100,
         initial_fuel: 10000,
@@ -36,8 +37,20 @@ pub fn config() -> Config {
 pub fn envelope(data: &[u8]) -> Vec<u8> {
     let mut b = vec![0; 288];
     b[..4].copy_from_slice(b"ACDP");
+    // The deploy owner_id: the owner key of the receiver and audit fixtures.
+    b[136..168].copy_from_slice(&SIGNERS[0]);
     b[268..272].copy_from_slice(&(data.len() as u32).to_le_bytes());
     b.extend_from_slice(data);
+    b
+}
+/// Deploy init data of `c`: member receivers live in the vault's DApp and are
+/// named by account id, with a zero DApp id.
+pub fn init_data(c: &Config) -> Vec<u8> {
+    let mut b = c.encode();
+    for i in 0..usize::from(c.count) {
+        let o = MEMBERS_BASE + i * MEMBER_BYTES + 64;
+        b[o..o + 32].fill(0);
+    }
     b
 }
 
@@ -92,23 +105,27 @@ fn extras(b: &mut Vec<u8>, entries: &[(u32, u128)], count: bool) {
     }
 }
 pub fn message(s: &Spec) -> Vec<u8> {
-    let mut b = vec![0; if s.source.is_some() { 192 } else { 208 }];
+    let mut entries = Vec::new();
+    if s.value != 0 {
+        entries.push((PRINCIPAL_CURRENCY_ID, s.value));
+    }
+    entries.extend_from_slice(&s.extra);
+    let mut b = vec![0; if s.source.is_some() { 176 } else { 192 }];
     b[0] = u8::from(s.source.is_none());
     b[1] = if s.source.is_some() {
         u8::from(s.callback.is_some()) | if s.request { 4 } else { 0 }
     } else {
         1 | if s.deploy { 2 } else { 0 }
     };
-    b[2..4].copy_from_slice(&(s.extra.len() as u16).to_le_bytes());
+    b[2..4].copy_from_slice(&(entries.len() as u16).to_le_bytes());
     b[4..8].copy_from_slice(&(s.body.len() as u32).to_le_bytes());
     b[8..16].copy_from_slice(&s.method.to_le_bytes());
-    b[16..32].copy_from_slice(&s.value.to_le_bytes());
-    b[32..48].copy_from_slice(&10000u128.to_le_bytes());
-    b[48..56].copy_from_slice(&s.created_lt.to_le_bytes());
-    b[56..60].copy_from_slice(&s.time.to_le_bytes());
+    b[16..32].copy_from_slice(&10000u128.to_le_bytes());
+    b[32..40].copy_from_slice(&s.created_lt.to_le_bytes());
+    b[40..44].copy_from_slice(&s.time.to_le_bytes());
     if let Some(source) = s.source {
-        put_address(&mut b, 64, source);
-        put_address(&mut b, 128, s.destination);
+        put_address(&mut b, 48, source);
+        put_address(&mut b, 112, s.destination);
         if let Some((status, hash)) = s.callback {
             b.extend_from_slice(&hash);
             b.extend_from_slice(&s.destination.dapp_id);
@@ -119,12 +136,12 @@ pub fn message(s: &Spec) -> Vec<u8> {
             b.extend_from_slice(&ids::CALLBACK.to_le_bytes());
         }
     } else {
-        b[60..64].copy_from_slice(&10000u32.to_le_bytes());
-        put_address(&mut b, 64, s.destination);
-        b[128..160].copy_from_slice(&s.actor);
-        b[160..162].copy_from_slice(&64u16.to_le_bytes());
+        b[44..48].copy_from_slice(&10000u32.to_le_bytes());
+        put_address(&mut b, 48, s.destination);
+        b[112..144].copy_from_slice(&s.actor);
+        b[144..146].copy_from_slice(&64u16.to_le_bytes());
     }
-    extras(&mut b, &s.extra, false);
+    extras(&mut b, &entries, false);
     b.extend_from_slice(&s.body);
     if s.source.is_none() {
         b.extend_from_slice(&[0; 64]);
@@ -152,8 +169,7 @@ pub fn frame(state: &[u8], s: &Spec) -> Vec<u8> {
     b.extend_from_slice(&[0x44; 32]);
     b.push(s.mode as u8);
     b.extend_from_slice(&[0; 7]);
-    b.extend_from_slice(&s.balance.to_le_bytes());
-    extras(&mut b, &[(2, s.shells)], true);
+    extras(&mut b, &[(PRINCIPAL_CURRENCY_ID, s.balance), (SHELL_CURRENCY_ID, s.shells)], true);
     b.extend_from_slice(&(state.len() as u32).to_le_bytes());
     b.extend_from_slice(state);
     let msg = message(s);
@@ -210,16 +226,13 @@ pub struct Vault {
 impl Vault {
     pub fn new() -> Self {
         let s = Spec {
+            time: 0,
             deploy: true,
-            body: envelope(&config().encode()),
+            body: envelope(&init_data(&config())),
             ..Spec::default()
         };
         let state = initialize::<RevenueVault>(&s);
-        Self {
-            state,
-            time: 10,
-            lt: 10,
-        }
+        Self { state, time: 10, lt: 10 }
     }
     pub fn snapshot(&self) -> State {
         State::decode(&self.state).unwrap()
@@ -234,7 +247,7 @@ impl Vault {
         self.lt += 10;
         self.time += 1;
         let s = Spec {
-            actor,
+            source: Some(wallet(actor)),
             method,
             body,
             value,
@@ -254,10 +267,7 @@ impl Vault {
         }
     }
     pub fn deposit(&mut self, value: u128) {
-        assert_eq!(
-            self.call(STRANGER, ids::DEPOSIT, vec![], value).status_code,
-            0
-        );
+        assert_eq!(self.call(STRANGER, ids::DEPOSIT, vec![], value).status_code, 0);
     }
     pub fn claim(&mut self, i: usize) -> MessageOutput {
         self.call(MEMBER_KEYS[i], ids::CLAIM, vec![i as u8], 0)
@@ -271,11 +281,7 @@ impl Vault {
         Spec {
             source: Some(state.config.members[index].destination),
             method: ids::CALLBACK,
-            body: if success {
-                payment_body(index as u8, m.nonce, m.pending)
-            } else {
-                vec![]
-            },
+            body: if success { payment_body(index as u8, m.nonce, m.pending) } else { vec![] },
             value: if success { 0 } else { m.pending },
             callback: Some((if success { 0 } else { 3102 }, hash)),
             created_lt: self.lt - 1,
@@ -293,21 +299,12 @@ impl Vault {
     }
     pub fn governance(&mut self, action: u8, value: u128) {
         let nonce = self.snapshot().proposal_nonce + 1;
-        let p = Proposal {
-            nonce,
-            action,
-            value,
-            ..Proposal::default()
-        };
-        assert_eq!(
-            self.call(SIGNERS[0], ids::PROPOSE, p.body(), 0).status_code,
-            0
-        );
+        let p = Proposal { nonce, action, value, ..Proposal::default() };
+        assert_eq!(self.call(SIGNERS[0], ids::PROPOSE, p.body(), 0).status_code, 0);
         assert_eq!(self.call(SIGNERS[1], ids::VOTE, p.body(), 0).status_code, 0);
-        self.time = self.snapshot().proposal.ready;
+        self.time = self.snapshot().proposal.ready as u32;
         assert_eq!(
-            self.call(STRANGER, ids::EXECUTE, nonce.to_le_bytes().to_vec(), 0)
-                .status_code,
+            self.call(STRANGER, ids::EXECUTE, nonce.to_le_bytes().to_vec(), 0).status_code,
             0
         );
     }
@@ -315,64 +312,26 @@ impl Vault {
 
 pub fn audit_state() -> Vec<u8> {
     use avm_revenue_audit::AuditLedger;
-    let s = Spec {
-        destination: address(9),
-        deploy: true,
-        body: envelope(&[3]),
-        ..Spec::default()
-    };
+    let s = Spec { destination: address(9), deploy: true, body: envelope(&[3]), ..Spec::default() };
     let mut b = initialize::<AuditLedger>(&s);
     for i in 0..3 {
         let mut body = vec![i as u8];
         body.extend_from_slice(&address(2 + i as u8).dapp_id);
         body.extend_from_slice(&address(2 + i as u8).account_id);
-        let s = Spec {
-            destination: address(9),
-            method: ids::AUDIT_BIND,
-            body,
-            ..Spec::default()
-        };
+        let s = Spec { destination: address(9), method: ids::AUDIT_BIND, body, ..Spec::default() };
         let out = invoke::<AuditLedger>(&b, &s);
         assert_eq!(out.status_code, 0);
         b = apply(&b, out.state_update.as_ref().unwrap());
     }
     b
 }
-pub fn audit_message(index: usize, nonce: u64, amount: u128) -> Vec<u8> {
-    message(&Spec {
+pub fn audit_receipt(index: usize, nonce: u64, amount: u128) -> Spec {
+    Spec {
         source: Some(address(2 + index as u8)),
         destination: address(9),
         method: ids::AUDIT_RECORD,
         body: payment_body(index as u8, nonce, amount),
+        mode: StateOutputMode::DataPatchList,
         ..Spec::default()
-    })
-}
-pub fn batch_frame(state: &[u8], messages: &[Vec<u8>]) -> Vec<u8> {
-    let mut b = Vec::from(*b"ACBI");
-    b.extend_from_slice(&10u64.to_le_bytes());
-    b.extend_from_slice(&10u32.to_le_bytes());
-    b.extend_from_slice(&1u32.to_le_bytes());
-    b.extend_from_slice(&[0x12; 32]);
-    b.extend_from_slice(&address(9).dapp_id);
-    b.extend_from_slice(&address(9).account_id);
-    b.extend_from_slice(&[0x44; 32]);
-    b.push(1);
-    b.extend_from_slice(&[0; 7]);
-    b.extend_from_slice(&0u128.to_le_bytes());
-    extras(&mut b, &[(2, 1_000_000)], true);
-    b.extend_from_slice(&(state.len() as u32).to_le_bytes());
-    b.extend_from_slice(state);
-    b.extend_from_slice(&(messages.len() as u32).to_le_bytes());
-    let mut offset = 0u32;
-    b.extend_from_slice(&offset.to_le_bytes());
-    for msg in messages {
-        offset += msg.len() as u32;
-        b.extend_from_slice(&offset.to_le_bytes());
     }
-    for msg in messages {
-        b.extend_from_slice(msg);
-    }
-    b.extend_from_slice(&4u32.to_le_bytes());
-    b.extend_from_slice(&[0; 4]);
-    b
 }
