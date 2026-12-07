@@ -675,7 +675,7 @@ name = "received"
 
 [[abi.errors]]
 status_code = 3000
-name = "invalid_args"
+name = "abi_control_invalid_args"
 message = "invalid args"
 
 [[abi.errors]]
