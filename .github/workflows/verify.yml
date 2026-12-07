@@ -29,6 +29,21 @@ jobs:
           bash scripts/check.sh --sdk "$PWD/.runtime/avm-sdk-linux-x86_64" \
             --optimizer "$PWD/.runtime/binaryen-version_133/bin/wasm-opt" \
             --out "$RUNNER_TEMP/revenue-validation"
+      - name: Stage newly built ABI artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/revenue-abi"
+          for contract in audit receiver vault; do
+            test -s "contracts/$contract/target/avm/contract.acab"
+            cp "contracts/$contract/target/avm/contract.acab" "$RUNNER_TEMP/revenue-abi/$contract.acab"
+          done
+      - name: Upload candidate ABI artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: revenue-hub-candidate-abi
+          path: ${{ runner.temp }}/revenue-abi/*.acab
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -39,3 +54,42 @@ jobs:
             ${{ runner.temp }}/revenue-validation/*.log
             ${{ runner.temp }}/revenue-validation/compact/*.json
             ${{ runner.temp }}/revenue-validation/compact/*.log
+
+  abi-compatibility:
+    name: Revenue Hub ABI compatibility
+    runs-on: ubuntu-24.04
+    needs: verify
+    if: always()
+    timeout-minutes: 10
+    steps:
+      - name: Require successful candidate build
+        env:
+          BUILD_RESULT: ${{ needs.verify.result }}
+        run: test "$BUILD_RESULT" = success
+      - name: Check out pinned ABI policy and SDK installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dc2f335868c3f0988193744a59b6133c5bab6381
+          path: abi-policy
+          persist-credentials: false
+      - name: Download candidate ABI artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: revenue-hub-candidate-abi
+          path: ${{ runner.temp }}/revenue-candidate-abi
+      - name: Verify the SDK and gate the ABI
+        working-directory: abi-policy
+        run: |
+          set -euo pipefail
+          bash scripts/install_runtime.sh "$RUNNER_TEMP/abi-sdk"
+          python3 ci/abi/check.py \
+            --builder "$RUNNER_TEMP/abi-sdk/avm-sdk-linux-x86_64/bin/avm-contract-build" \
+            --candidate "$RUNNER_TEMP/revenue-candidate-abi" \
+            --out "$RUNNER_TEMP/revenue-abi-report.json"
+      - name: Upload ABI decision
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: revenue-hub-abi-report
+          path: ${{ runner.temp }}/revenue-abi-report.json
+          if-no-files-found: warn
