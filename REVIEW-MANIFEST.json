@@ -1,0 +1,351 @@
+{
+  "files": [
+    {
+      "bytes": 30961,
+      "path": "Cargo.lock",
+      "role": "source or build input",
+      "sha256": "b9f618e4b02393f499083461217a1d449bce1e9500217fd2c070be9c375648a0"
+    },
+    {
+      "bytes": 440,
+      "path": "Cargo.toml",
+      "role": "source or build input",
+      "sha256": "7d3ec7e83939a7bb0c355647c081138b56ea93e8254769916fa8c5873535fcd7"
+    },
+    {
+      "bytes": 842,
+      "path": "PROVENANCE.json",
+      "role": "current vendor provenance record",
+      "sha256": "f08c0e02f2b5a34d9901d84690785aaf9e2be9bd77c598935add1052663d5527"
+    },
+    {
+      "bytes": 248,
+      "path": "contracts/audit/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "fd1d9a571f8c93d4b7684a3749c46daf551b2847b4a880b7137a2afbaa55e820"
+    },
+    {
+      "bytes": 1628,
+      "path": "contracts/audit/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "70ee9347337b26424bb2738fb4c6dc5652802aa548a21393bd8e250850b57a08"
+    },
+    {
+      "bytes": 8364,
+      "path": "contracts/audit/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "fcceca1489199bd2eea5103099786c41e83d06bc8c38787a3cf1230c651ab8b3"
+    },
+    {
+      "bytes": 251,
+      "path": "contracts/receiver/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "85e250c20cca48cfa80cb34ee83581f6313303422d311bb1938afe6bf5c19cc5"
+    },
+    {
+      "bytes": 1406,
+      "path": "contracts/receiver/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "3f525223eefb909dd709883112068664132f1c22c1c2c87304a35bae66338ec3"
+    },
+    {
+      "bytes": 5265,
+      "path": "contracts/receiver/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "3b4aba4a1c9091c99e4c60ec9eea93aa72501bdba928e647e4be8a666347d1d7"
+    },
+    {
+      "bytes": 248,
+      "path": "contracts/vault/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "99ba9c6f7a6cdf32cebf63814ee90ef6f7ca51b74e6c6616163191f9f44348aa"
+    },
+    {
+      "bytes": 9219,
+      "path": "contracts/vault/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "f013966f09b7c1f04d023f56d1654ef2c148d0d1d645cb678801b26f8eba88bf"
+    },
+    {
+      "bytes": 10733,
+      "path": "contracts/vault/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "bfc0ad1d4ea5e21bce0a516a22cdae4f0720c0311d899b7a2a09b3a5a8ecd026"
+    },
+    {
+      "bytes": 162,
+      "path": "core/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "c94e4686f2c11b745af6442b2d1117d326839b617ff719e7dbf60f8d6790d53b"
+    },
+    {
+      "bytes": 1438,
+      "path": "core/src/ids.rs",
+      "role": "source or build input",
+      "sha256": "c0098a9f7f763d90cb23e69156001f0724b388926ed780da4f8667eaeef20a7c"
+    },
+    {
+      "bytes": 4221,
+      "path": "core/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "87c5669fe1103820e73f98950386fe97794a66e2e8003c27fa25234035b61c24"
+    },
+    {
+      "bytes": 13613,
+      "path": "core/src/vault.rs",
+      "role": "source or build input",
+      "sha256": "37f0a9f458df416592471d320303f85de6445cd4752c8733e84da608d7032730"
+    },
+    {
+      "bytes": 3029,
+      "path": "evidence/sdk-0.2.0/VALIDATION.json",
+      "role": "historical SDK 0.2.0 only",
+      "sha256": "64a513d68e8fc52b1099fc634d89bdced691affb12b1087b4c7d78d3820cb1eb"
+    },
+    {
+      "bytes": 664,
+      "path": "experiments/compact-audit/Cargo.lock",
+      "role": "source or build input",
+      "sha256": "8ab9c395dad9f51819a3e73f90c09ffc32cc578cc79f3fdcf1a5a23e93cc2155"
+    },
+    {
+      "bytes": 489,
+      "path": "experiments/compact-audit/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "7fe07d0d478ac34bc02b76a1ac0d775af1c653a33af6d4ec92e1e18f29351430"
+    },
+    {
+      "bytes": 1628,
+      "path": "experiments/compact-audit/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "93201ed49d054cb5a043cb0161386a971f7ba9418e87953a73c66ee64f0a2df9"
+    },
+    {
+      "bytes": 259,
+      "path": "fixtures/wallet/Cargo.lock",
+      "role": "source or build input",
+      "sha256": "f276778b1ffa1131f3354c4d1349b9f65662bf6e9e4b69fa5752e7aba6747538"
+    },
+    {
+      "bytes": 211,
+      "path": "fixtures/wallet/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "7b105dd23ae190f9ccfc388bb56e5540a436be82a44f6568635b305e78db532c"
+    },
+    {
+      "bytes": 1683,
+      "path": "fixtures/wallet/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "e7adfab5dc794b8a9fd47f09d600dc7442f3b288b3b3055db5b62dcfb4fd4985"
+    },
+    {
+      "bytes": 7496,
+      "path": "fixtures/wallet/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "b13d16fec6bed5e0043595d9b48a2069dde47e9e00fd52f4bb1bd64a8fbad317"
+    },
+    {
+      "bytes": 123,
+      "path": "rust-toolchain.toml",
+      "role": "source or build input",
+      "sha256": "943607327d044b62f023f1e052eeb14077ac73c26cdc5f2c2bb2b16c548f5d5a"
+    },
+    {
+      "bytes": 893,
+      "path": "tests/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "48c45ac554119454bb2c8535995ddb2650639de1b8467dea92fe6244312b70ad"
+    },
+    {
+      "bytes": 393,
+      "path": "tests/fixtures/state-boundary/Cargo.lock",
+      "role": "source or build input",
+      "sha256": "0e6805039bc3fc04b4bfe999250f26233f05d4b8b3510d14d1daba7db5828a09"
+    },
+    {
+      "bytes": 276,
+      "path": "tests/fixtures/state-boundary/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "07471b1e132b0322ef8ddf69eda1c104766136e4c4d677324f51af9b29f78e45"
+    },
+    {
+      "bytes": 612,
+      "path": "tests/fixtures/state-boundary/avm-contract.toml",
+      "role": "source or build input",
+      "sha256": "69460bf8ad001faab4b1a49a97ce75072bda82e7c1f2a164b0f3afbdcb0a7233"
+    },
+    {
+      "bytes": 2204,
+      "path": "tests/fixtures/state-boundary/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "13ef78685b297f09261e193a49149e9e3e62df889d713090f46504ecf997326f"
+    },
+    {
+      "bytes": 1244,
+      "path": "tests/src/bin/audit_mode_vectors.rs",
+      "role": "source or build input",
+      "sha256": "2aa3f0420b64c99b36f771f0d2f1bdf1a86161158f60f58495b41d3ddd962808"
+    },
+    {
+      "bytes": 83,
+      "path": "tests/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "c3d86a4ae2355bb8bc4968bc0f2df18a5349ffd77bf81a5ff0d6c2b215b53c9d"
+    },
+    {
+      "bytes": 17117,
+      "path": "tests/tests/accounting.rs",
+      "role": "source or build input",
+      "sha256": "3685edab716ed73a25fd2cbd462785b4adff0739a936a54e5225594310638bfc"
+    },
+    {
+      "bytes": 5201,
+      "path": "tests/tests/audit.rs",
+      "role": "source or build input",
+      "sha256": "1af282c3af9a94b725a3e3a9b7aa20fd22f6b6bef2d7687c7f0ba9c0b4c77b36"
+    },
+    {
+      "bytes": 6219,
+      "path": "tests/tests/audit_modes.rs",
+      "role": "source or build input",
+      "sha256": "af336076d619685ac688f97f6f980b1618da1237499a42994211416ae794c7ab"
+    },
+    {
+      "bytes": 4913,
+      "path": "tests/tests/governance.rs",
+      "role": "source or build input",
+      "sha256": "2ae6b685008bce64c65b1718a820efd15d85bed790347091876a628514226153"
+    },
+    {
+      "bytes": 591,
+      "path": "tests/tests/guest_modes.rs",
+      "role": "source or build input",
+      "sha256": "7808d91786805ef7fcb421b1a8d460461950f4a4f996b59cd410b4ba2bc1ed2d"
+    },
+    {
+      "bytes": 5047,
+      "path": "tests/tests/guest_modes_negative.rs",
+      "role": "source or build input",
+      "sha256": "d93aa977f66f09290e22f7d49cb2096565f30acce927ded7986d39bae4845ed2"
+    },
+    {
+      "bytes": 6314,
+      "path": "tests/tests/receiver.rs",
+      "role": "source or build input",
+      "sha256": "eeb5c7137b4a9e82c2567667ac411492ebced2bb65df6cc72d9770cc8e25f500"
+    },
+    {
+      "bytes": 2306,
+      "path": "tests/tests/relative_time.rs",
+      "role": "source or build input",
+      "sha256": "1b6be6c7c59893a9393ccf12648e301fc33d42146d9f2bd4879c601df09c2eb3"
+    },
+    {
+      "bytes": 5969,
+      "path": "tests/tests/support/guest_abi.rs",
+      "role": "source or build input",
+      "sha256": "27cf64100f1da43ad7cb5af1b814537f6da24bbe87d39ed33b14bef520e46411"
+    },
+    {
+      "bytes": 11554,
+      "path": "tests/tests/support/mod.rs",
+      "role": "source or build input",
+      "sha256": "af84e48b585705037ade6ab9a9274e703e466e7fd545a1d39b6225f9af73a059"
+    },
+    {
+      "bytes": 680,
+      "path": "vendor/avm-contract-sdk/Cargo.toml",
+      "role": "source or build input",
+      "sha256": "f68e87613b5e98412d6569f869c86a5548b5050526910862a0048c815523adde"
+    },
+    {
+      "bytes": 4540,
+      "path": "vendor/avm-contract-sdk/src/crypto.rs",
+      "role": "source or build input",
+      "sha256": "ce617c2f3e728252d65ba6cee6f820beaf229ad7cea67180a5556a47e1e7c02e"
+    },
+    {
+      "bytes": 34906,
+      "path": "vendor/avm-contract-sdk/src/input.rs",
+      "role": "source or build input",
+      "sha256": "09109b97790b78a5788858232591660f8d04892f46736534491d206df83ffec3"
+    },
+    {
+      "bytes": 9168,
+      "path": "vendor/avm-contract-sdk/src/lib.rs",
+      "role": "source or build input",
+      "sha256": "f183ccba3609bcee65158e63cb217a172863648ad351da3e399c7ba12ae2d66d"
+    },
+    {
+      "bytes": 46402,
+      "path": "vendor/avm-contract-sdk/src/output.rs",
+      "role": "source or build input",
+      "sha256": "ab8426693e90619d042fd9491cef43c3c39d3f9204cddca265c5437f7f41be21"
+    },
+    {
+      "bytes": 1874,
+      "path": "vendor/avm-contract-sdk/src/owner_key.rs",
+      "role": "source or build input",
+      "sha256": "f125fbe14ce428b6281eca4a8bdf90a3e980e1869bb5975f829802a3780d59a7"
+    },
+    {
+      "bytes": 14783,
+      "path": "vendor/avm-contract-sdk/src/runtime.rs",
+      "role": "source or build input",
+      "sha256": "8d23c2d73c8dc39f444ca5e29885ab29ecce53ca364395e3628a8bdebcfa6a26"
+    },
+    {
+      "bytes": 13054,
+      "path": "vendor/avm-contract-sdk/tests/canonical_io.rs",
+      "role": "source or build input",
+      "sha256": "8462034021a7ab7787f2992b1b4d0c865813236bcd1c8f94e4c588eb41434724"
+    },
+    {
+      "bytes": 842,
+      "path": "vendor/avm-contract-sdk/tests/crypto.rs",
+      "role": "source or build input",
+      "sha256": "cb25a130a221186e005f65f91569cc15b5c74a3438344406612640286f4a5dd6"
+    },
+    {
+      "bytes": 5990,
+      "path": "vendor/avm-contract-sdk/tests/deploy_accessors.rs",
+      "role": "source or build input",
+      "sha256": "242d9c6d7ad92c3c44431b18885e000a2a2b0b1e41dae1de873b95ece6c800f6"
+    },
+    {
+      "bytes": 7213,
+      "path": "vendor/avm-contract-sdk/tests/ecc_only.rs",
+      "role": "source or build input",
+      "sha256": "9146ce6bb4396ada667340e7a76adf40d9a2a9a5872abe7dd25832f0835f10a9"
+    },
+    {
+      "bytes": 15458,
+      "path": "vendor/avm-contract-sdk/tests/internal_event_reads.rs",
+      "role": "source or build input",
+      "sha256": "efd8012a4975e93bd2132d56424574391b2a377be1baa075a9feede9761467f3"
+    },
+    {
+      "bytes": 2963,
+      "path": "vendor/avm-contract-sdk/tests/mint_output.rs",
+      "role": "source or build input",
+      "sha256": "576e4613e41cbf545e803d2c8947e3f86d383c12979670b4e4f832ef3bb69fb2"
+    },
+    {
+      "bytes": 5391,
+      "path": "vendor/avm-contract-sdk/tests/outbound_event_reads.rs",
+      "role": "source or build input",
+      "sha256": "818c11bd04a3fc42e9a2fead5e4501f8d346d54d47d6c2befcbd26e6226d4480"
+    },
+    {
+      "bytes": 1875,
+      "path": "vendor/avm-contract-sdk/tests/owner_key.rs",
+      "role": "source or build input",
+      "sha256": "af1a4c04745b2d644f86e796aadbcef3cc020d33154d0f25ec6a75a922ac5d45"
+    }
+  ],
+  "project": "avm-revenue-hub",
+  "recorded_from_commit": "3c40f900f833484890257708a4402b7ef34ead34",
+  "schema": "avm-example-review/v1",
+  "sdk_baseline": "0.6.8",
+  "version": "3.0.0"
+}

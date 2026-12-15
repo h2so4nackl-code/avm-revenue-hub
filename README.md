@@ -1,5 +1,24 @@
 # AVM Revenue Hub
 
+## v3.0.0 offline review tooling
+
+From a clean source checkout or an extracted source archive, run
+`python3 scripts/verify_review.py` (Python 3.9+, standard library only).
+Add `--format json` for a deterministic per-file report suitable for CI.
+A mismatch or missing file returns 1; an unreadable or malformed manifest
+returns 2. Run the regression suite with
+`python3 -m unittest discover -s scripts -p test_verify_review.py`.
+
+The [review manifest](REVIEW-MANIFEST.json) distinguishes source/build inputs
+from selected prior evidence, records the SDK baseline and the Git commit
+from which the bytes were captured. Compare against an independently trusted
+release copy of the manifest: this is a byte-integrity check, not signature
+verification or a guarantee that the evidence applies to a running contract.
+It does not build, deploy, execute a contract, access the network, read
+wallet credentials, or assert Mainnet readiness. Contract packages, ABI and
+state layout are unchanged in this tooling release.
+
+
 A fixed-share revenue vault, bound payout receivers and an authenticated
 receipt ledger. The same Rust entrypoints run in native regressions
 and real guest WASM. Governance is 2-of-3 with a timelock; recipients and weights
